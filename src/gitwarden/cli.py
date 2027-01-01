@@ -8,6 +8,7 @@ import sys
 from collections.abc import Callable, Sequence
 
 from gitwarden import __version__
+from gitwarden import hooks as hooks_module
 from gitwarden.audit import format_report, run_audit
 from gitwarden.config import ConfigError
 from gitwarden.doctor import format_result, run_doctor
@@ -15,19 +16,7 @@ from gitwarden.exit_codes import EXIT_FAILURE, EXIT_OK, EXIT_USAGE
 from gitwarden.git import GitError, find_repo_root
 from gitwarden.hooks import HookError
 from gitwarden.init import InitError, init_repository
-
-
-def _not_implemented(command: str) -> int:
-    """Report that a command is not implemented yet.
-
-    Args:
-        command: Name of the command that was invoked.
-
-    Returns:
-        The usage exit code.
-    """
-    print(f"gitwarden: '{command}' is not implemented yet", file=sys.stderr)
-    return EXIT_USAGE
+from gitwarden.status import build_status, format_status
 
 
 def _cmd_init(args: argparse.Namespace) -> int:
@@ -70,7 +59,18 @@ def _cmd_audit(args: argparse.Namespace) -> int:
 
 def _cmd_status(_args: argparse.Namespace) -> int:
     """Handle the ``status`` command."""
-    return _not_implemented("status")
+    try:
+        repo = find_repo_root()
+    except GitError as exc:
+        print(f"gitwarden status: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        report = build_status(repo)
+    except (GitError, HookError) as exc:
+        print(f"gitwarden status: {exc}", file=sys.stderr)
+        return EXIT_FAILURE
+    print(format_status(report))
+    return EXIT_OK
 
 
 def _cmd_doctor(_args: argparse.Namespace) -> int:
@@ -83,7 +83,28 @@ def _cmd_doctor(_args: argparse.Namespace) -> int:
 
 def _cmd_uninstall(_args: argparse.Namespace) -> int:
     """Handle the ``uninstall`` command."""
-    return _not_implemented("uninstall")
+    try:
+        repo = find_repo_root()
+    except GitError as exc:
+        print(f"gitwarden uninstall: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        result = hooks_module.uninstall_hooks(repo)
+    except (HookError, GitError) as exc:
+        print(f"gitwarden uninstall: {exc}", file=sys.stderr)
+        return EXIT_FAILURE
+    if result.mode == "none":
+        print("GitWarden is not installed for this repository; nothing to do.")
+        return EXIT_OK
+    print(f"Removed GitWarden hooks ({result.mode} installation).")
+    for item in result.removed_files:
+        print(f"  removed: {item}")
+    if result.restored_hooks_path is None:
+        print("core.hooksPath restored (unset).")
+    else:
+        print(f"Restored core.hooksPath to: {result.restored_hooks_path}")
+    print("Preserved .gitwarden.toml and identifiers file.")
+    return EXIT_OK
 
 
 _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {

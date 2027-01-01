@@ -54,13 +54,14 @@ def test_unknown_command_exits_with_usage_error() -> None:
     assert excinfo.value.code == 2
 
 
-@pytest.mark.parametrize("command", ["status", "uninstall"])
-def test_unimplemented_commands_return_usage_exit(
-    command: str, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("command", ["audit", "status", "uninstall"])
+def test_repository_commands_outside_repo_return_usage(
+    command: str, tmp_path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    monkeypatch.chdir(tmp_path)
     assert main([command]) == EXIT_USAGE
     captured = capsys.readouterr()
-    assert "not implemented yet" in captured.err
+    assert "not inside a Git repository" in captured.err
 
 
 def test_doctor_command_prints_results_and_returns_ok(
