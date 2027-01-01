@@ -1,0 +1,26 @@
+# 内部立项背景文档（含本机路径与事故细节），不提交到公开仓库
+cordon-project-brief.md
+
+# AI Agent 指令 / 本地配置（按公开边界不进入公开仓库）
+AGENTS.md
+CLAUDE.md
+.claude/
+.cursor/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dist/
+build/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+*.iml

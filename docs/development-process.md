@@ -1,0 +1,405 @@
+# GitWarden 开发流程与协作规范
+
+> 适用对象：个人开发者（Owner）+ AI Coding Agent 工具（Codex、Claude Code、豆包等）
+> 版本：v1.0（2027-01-01）
+> 关联文档：`docs/requirements.md`（需求基线）、`AGENTS.md`（Agent 本地指令，不提交）
+
+---
+
+## 1. 目的与原则
+
+本规范面向**单人 + 多 Agent** 的开发模式，用行业成熟的软件工程实践替代「多人团队的人肉流程」，在保持开发效率的同时保证质量与公开边界安全。
+
+核心原则：
+
+1. **单一事实源**：需求看 `docs/requirements.md`，流程看本文档，架构决策看 ADR，变更看 `CHANGELOG.md`；聊天记录和 Agent 记忆不作为依据。
+2. **自动化门禁优先**：能用 Git 钩子、CI、分支保护检查的，不靠自觉；检查失败默认阻断（fail closed）。
+3. **小步快跑、可回滚**：小 Issue、短分支、小提交、Squash 合并，`main` 始终可发布。
+4. **公开边界最优先**：仓库永远按公开状态对待，任何秘密、个人标识符、本机路径、内部文档都不得进入 Git 历史。
+5. **先定范围再写代码**：MVP 范围之外的需求一律先评审入文档，不静默扩张。
+
+---
+
+## 2. 角色与职责
+
+| 角色 | 承担者 | 职责 |
+|---|---|---|
+| 产品负责人（Owner） | 你 | 决定做什么 / 不做什么，确认需求与范围变更，最终验收，合并与发布 |
+| 主控 Agent | 主对话 Agent | 需求理解、任务拆解、编码、测试、文档、自审、开 PR、汇报 |
+| 执行 / 评审 Agent | 其他 AI 工具 | 并行调研与实现、作为「第二双眼睛」审查 diff 与边界条件 |
+| 自动化守门员 | Git hooks + CI + GitHub 保护 | 运行 ruff / pytest / GitWarden 自身守卫，执行分支保护，失败即阻断 |
+
+分工原则：**人对需求和范围负责，Agent 对实现质量负责，自动化对底线负责。**
+
+---
+
+## 3. 文档体系（单一事实源）
+
+| 文档 | 位置 | 内容 | 是否公开提交 |
+|---|---|---|---|
+| 需求基线 | `docs/requirements.md` | 范围、功能需求、验收用例、决策记录 | 是 |
+| 开发流程 | `docs/development-process.md` | 本文档：流程、规范、WBS、DoR/DoD | 是 |
+| 架构决策记录 | `docs/adr/ADR-XXXX-*.md` | 重要技术决策的背景、选项与结论 | 是 |
+| 变更日志 | `CHANGELOG.md` | Keep a Changelog 格式的版本变更 | 是 |
+| 使用文档 | `README.md` / `README.zh-CN.md` | 安装、使用、示例 | 是 |
+| Agent 指令 | `AGENTS.md` | 给所有 AI Coding Agent 的开发约束（本地） | **否**（`.gitignore` 排除） |
+| 内部背景资料 | 本地保留 | 含本机路径与事故细节的立项背景 | **否**（`.gitignore` 排除） |
+
+更新规则：需求变化先改 `docs/requirements.md`；重要实现决策补 ADR；每个用户可见变更写进 `CHANGELOG.md`。
+
+---
+
+## 4. 开发全流程
+
+```text
+需求/Issue → 建分支 → 写失败测试(红) → 最小实现(绿) → 重构 → 本地门禁
+→ 自审 + 第二评审 → PR + CI → Squash 合并 main → CHANGELOG / Tag 发布
+```
+
+### 4.1 需求与任务拆分
+
+- `docs/requirements.md` 是需求基线。新增或变更需求必须：提 Issue → Owner 确认 → 更新需求文档与决策记录（重大技术决策补 ADR）→ 再实施。
+- **每个任务一个 Issue**，必须写清：背景、目标、验收标准（可勾选清单）、范围内 / 范围外、测试要点；并标注对应的需求验收用例编号（如「验收用例 #5」）。
+- 任务粒度：一个 PR 的 diff 建议控制在 **400 行以内**，能在 30–60 分钟内审完；超出则拆分。
+- Issue 标签约定：
+  - 类型：`type:feat` / `type:fix` / `type:docs` / `type:test` / `type:refactor` / `type:chore` / `type:ci`
+  - 模块：`area:cli` / `area:policy` / `area:scanner` / `area:hooks` / `area:git` / `area:audit` / `area:docs`
+  - 优先级：`priority:p0` / `priority:p1` / `priority:p2`
+  - 里程碑：`milestone:M0` / `milestone:M1`
+
+### 4.2 分支策略（Trunk-Based）
+
+- `main` 永远保持可发布、受保护；所有开发通过**短生命周期分支 + PR** 合入。
+- 分支命名：`<type>/<issue编号>-<简短英文描述>`，例如：
+  - `feat/12-glob-matcher`
+  - `fix/18-path-normalize-windows`
+  - `docs/3-readme-quickstart`
+- 一个分支只做一件事；生命周期建议不超过 2–3 天；合并后立即删除。
+- 禁止直接推送 `main`；仓库初始化提交与紧急修复（hotfix）除外，且必须事后说明。
+
+### 4.3 开发循环（小步 TDD）
+
+1. **红**：先按验收标准写会失败的测试（或先写最小复现）；
+2. **绿**：写刚好通过的最小实现；
+3. **重构**：在测试保护下整理结构；
+4. 小步提交（Conventional Commits，见第 5 节）；
+5. 完成后推送分支并开 PR；未完成也可先开 Draft PR 暴露进度。
+
+### 4.4 本地质量门禁
+
+M0 骨架建立后，本地固定执行（不得跳过）：
+
+```bash
+uv sync                                # 安装开发依赖（ruff、pytest）
+uv run ruff check .                    # 静态检查
+uv run ruff format --check .           # 格式检查
+uv run pytest -q                       # 全部测试
+```
+
+- 从 M1 完成起，GitWarden 仓库自身安装 GitWarden 钩子（dogfooding），提交与推送自动受检。
+- **禁止**使用 `--no-verify` 跳过检查；禁止为通过检查而删除测试、放宽规则或关闭 lint。修问题，不绕门禁。
+
+### 4.5 自审与评审（「双人规则」的个人版）
+
+提交 PR 前，作者必须完成自审清单：
+
+- [ ] 变更严格对应 Issue，没有夹带无关修改；
+- [ ] 新增/修改行为有对应测试，验收用例可复现；
+- [ ] 边界条件与错误路径已考虑，失败时符合 fail closed；
+- [ ] 无密钥、个人标识符、本机绝对路径、内部资料进入 diff；
+- [ ] 跨平台路径与编码处理正确（Windows Git Bash / macOS / Linux）；
+- [ ] 文档同步（需求、README、CHANGELOG、ADR 按需）；
+- [ ] 命名的清晰度与公开函数 Google 风格 docstring。
+
+重要变更（`policy` / `scanner` / `hooks` / `git` / `audit` 核心逻辑）额外要求「第二评审」：让另一个 Agent 以挑错视角审查 diff（边界、绕过、fail closed、误报/漏报），人类在合并前抽查关键部分。
+
+### 4.6 PR 与 CI
+
+- PR 标题使用 Conventional Commits 格式（英文），Squash 合并后即 `main` 的提交信息。
+- PR 必填内容：
+  - 关联 Issue（`Closes #N`）
+  - 变更内容（What / Why）
+  - 测试与验证（贴命令结果、对应验收用例）
+  - 风险与回滚
+  - 自审清单勾选
+- CI 必需检查（required checks）：
+  - `lint`：ruff check + format check
+  - `test`：pytest（Windows / macOS / Linux × Python 3.11–3.13 矩阵）
+  - `audit`（M1 完成后加入）：`gitwarden audit --local`
+- 合并策略：**Squash and merge**，合并后删除分支。
+- `main` 分支保护：要求 PR、要求上述状态检查通过、禁止 force push 与删除分支、`enforce_admins = true`；**不设置强制人工批准**（单人项目无法自我 approve，用自审 + 第二评审替代）。
+
+### 4.7 版本与发布
+
+- 版本号遵循 **SemVer**：`MAJOR.MINOR.PATCH`；1.0 之前允许在 MINOR 版本做破坏性变更，PATCH 只做修复。
+- 发布节奏：完成一个里程碑或一批用户可见变更后发布，打 tag `v0.x.y`。
+- 发布步骤：
+  1. 确认 `main` CI 全绿、验收用例通过；
+  2. 更新 `CHANGELOG.md`（Added / Changed / Fixed / Removed / Security）；
+  3. 打 tag `v0.x.y` 并推送；
+  4. 创建 GitHub Release，说明基于 CHANGELOG；
+  5. 发布后检查安装方式（`uvx --from gitwarden gitwarden --version`）。
+
+### 4.8 缺陷修复流程
+
+1. 建 `type:fix` Issue，写清复现步骤与环境；
+2. 先提交一个能复现失败的回归测试；
+3. `fix/<issue>-<slug>` 分支修复，PR 关联 Issue；
+4. 合并后按需发布 PATCH 版本。
+
+---
+
+## 5. 提交规范（Conventional Commits）
+
+格式：`<type>(<scope>): <subject>`
+
+- 标题用**英文**、祈使语气、小写开头、不超过 72 字符、句尾不加句号；
+- 正文说明「为什么改」（What & Why），可留空；
+- 页脚引用 Issue：`Closes #12`；破坏性变更用 `feat!:` 并在页脚写 `BREAKING CHANGE:`。
+
+| type | 用途 |
+|---|---|
+| `feat` | 新功能 |
+| `fix` | 缺陷修复 |
+| `docs` | 文档 |
+| `test` | 测试 |
+| `refactor` | 重构（不改行为） |
+| `perf` | 性能 |
+| `chore` | 杂项（依赖、脚手架） |
+| `ci` | CI / 工作流 |
+| `build` | 构建配置 |
+| `revert` | 回滚 |
+
+常用 scope：`cli`、`policy`、`scanner`、`hooks`、`git`、`audit`、`config`、`ci`、`docs`、`tests`、`release`。
+
+示例：
+
+```text
+feat(policy): support ** recursive glob in allow list
+fix(hooks): preserve exit code when chaining legacy hooks
+docs(readme): add quickstart for uvx installation
+```
+
+规则：本地可有 WIP 提交，但合入 `main` 前必须 Squash；禁止提交缓存、构建产物、临时文件与任何敏感内容。
+
+---
+
+## 6. 代码规范（Python 3.11+ · 纯标准库）
+
+### 6.1 依赖与结构
+
+- **运行时零第三方依赖**，只用 Python 标准库；`ruff`、`pytest` 仅作为开发依赖（PEP 735 `[dependency-groups] dev`）。
+- 不新增运行时第三方依赖；确有必要的，先提 Issue 由 Owner 决策。
+- 目录结构：
+
+```text
+src/gitwarden/        # 包源码（cli、config、policy、scanner、hooks、git、audit 等模块）
+tests/                # 单元测试 + 集成测试
+docs/                 # requirements.md、development-process.md、adr/
+pyproject.toml        # 构建与工具配置
+CHANGELOG.md
+README.md / README.zh-CN.md
+LICENSE
+```
+
+### 6.2 风格与质量
+
+- 以 `pyproject.toml` 中的 ruff 配置为准（目标 Python 3.11，行宽 100，启用 `E/F/W/I/B/UP` 等规则组）；
+- 所有公开函数、类、模块提供**类型注解**与 **Google 风格 docstring**；
+- 数据模型优先用 `dataclass`；避免全局可变状态；
+- 错误处理：不吞异常、不用裸 `except`；错误信息可操作（说明原因 + 修复建议）；CLI 退出码严格遵循 `0 / 1 / 2` 约定；
+- 安全默认：**fail closed**；输出命中值时**脱敏**（只展示前后缀），绝不打印完整密钥/标识符；
+- 跨平台：一律 `pathlib` + POSIX 路径规范化；`subprocess` 用参数列表、避免 `shell=True`；文本读写显式 `encoding="utf-8"`；
+- CLI 输出与错误信息使用英文（开源工具惯例），源码注释与内部文档可用中文。
+
+### 6.3 测试规范
+
+- 框架：`pytest`；测试目录镜像源码模块；
+- 单元测试覆盖纯逻辑（配置解析、glob 匹配、隐私/密钥规则、钩子脚本生成等）；
+- 集成测试基于 `tmp_path` 创建临时 Git 仓库，真实执行 `git init/add/commit/push` 验证钩子与审计行为（需本机有 `git`，Windows 下使用 Git Bash 环境）；
+- 验收用例全部落地为自动化测试，命名体现编号，例如 `test_acceptance_01_block_non_whitelisted_path`；
+- 测试必须确定性、离线、可重复；不依赖网络与真实用户目录（`HOME` 等路径注入临时目录）；
+- 不为覆盖率而写无意义断言；核心模块（`policy`、`scanner`、`hooks`、`audit`）应保持充分覆盖。
+
+### 6.4 代码审核重点
+
+- 逻辑正确性与边界条件（空仓库、无提交仓库、detached HEAD、分支删除、unicode 路径、超长行、二进制文件等）；
+- 绕过风险：`--no-verify`、配置缺失、工具缺失是否 fail closed；
+- 误报/漏报：占位用户名、文档示例路径、公开联系邮箱等；
+- 性能：钩子阶段只扫描必要范围，避免全历史开销进入 commit 阶段。
+
+---
+
+## 7. AI Agent 协作机制
+
+- **入口文件**：`AGENTS.md`（本地，不提交）是所有 Agent 的统一指令入口；每个 Agent 开工前必须阅读 `docs/requirements.md`、本流程文档与 `AGENTS.md`。
+- **同一门禁**：Agent 与人类遵守完全相同的分支、提交、测试与审核规则；Agent 无权跳过钩子或 CI。
+- **写操作互斥**：同一分支同一时间只允许一个写入方；并行任务使用独立分支 / worktree，由主控 Agent 统一收口。
+- **范围自律**：只改 Issue 涉及的文件；发现相邻问题另开 Issue 记录，不夹带私修。
+- **任务收尾报告**必须包含：改动摘要、涉及文件、执行的检查与结果、遗留风险、后续建议。
+- **上下文交接**：以 Issue、PR 描述、ADR、CHANGELOG 为准，不依赖聊天记录或某个 Agent 的私有记忆。
+- **提交 / 推送前的三道审核**（由 AI 主动执行并在回复中汇报）：
+  1. **公开性与隐私审查**：检查 diff、暂存区、待推送历史与最终文件树，确认无真实姓名/个人标识符、邮箱/手机号、内网 IP、本机绝对路径、密钥凭据、内部链接；
+  2. **项目边界与文档审查**：只允许源代码、测试、样例、构建配置、LICENSE、README、CHANGELOG 与已确认公开的设计文档；内部背景资料、`AGENTS.md` 等 Agent 指令、实验脚本未经确认一律不得提交；
+  3. **代码审核**：逻辑与边界、测试覆盖与回归、`ruff` 与 `pytest` 结果。
+  若敏感内容已进入历史：立即停止并清理历史（必要时重建仓库）。
+- **禁止事项清单**：
+  - 禁止 `git commit --no-verify` / `git push --no-verify`（除 `GITWARDEN_BYPASS="原因"` 留痕绕过外）；
+  - 禁止直接推送 `main`；
+  - 禁止提交任何内部文档、个人标识符、本机路径、密钥；
+  - 禁止擅自修改需求范围与验收标准；
+  - 禁止新增运行时第三方依赖；
+  - 禁止删除/弱化测试或规则来「让检查变绿」。
+
+---
+
+## 8. 开发范围（做什么 / 不做什么）
+
+### 8.1 MVP 范围内（P0）工作分解
+
+| 编号 | 工作项 | 交付物 / 完成标准 | 依赖 |
+|---|---|---|---|
+| M0-1 | 仓库骨架 | `pyproject.toml`（包名 `gitwarden`、`requires-python >= 3.11`、console script）、`src/gitwarden/`、`tests/`、MIT `LICENSE`、README 骨架、`CHANGELOG.md` | — |
+| M0-2 | CLI 骨架 | 5 个子命令入口、`--help`/`--version`、退出码约定 | M0-1 |
+| M0-3 | 配置加载与校验 | `.gitwarden.toml` schema 解析、默认值、非法配置 fail closed | M0-1 |
+| M0-4 | `doctor` 基础检查 | Python/git/配置/词表/启动器/Shell 环境检查 | M0-2, M0-3 |
+| M0-5 | 测试与 CI 骨架 | pytest 框架、GitHub Actions（lint + 三平台测试） | M0-1 |
+| M1-1 | 路径策略模块 | allow 精确/前缀/glob 匹配、路径规范化、删除放行 | M0-3 |
+| M1-2 | 隐私扫描模块 | 个人标识符词表、邮箱、本机路径、占位用户名放行 | M0-3 |
+| M1-3 | 密钥扫描模块 | 内置密钥模式 + gitleaks 可选适配（auto/required/off） | M0-3 |
+| M1-4 | Git 数据访问层 | 暂存区/最终树/待推送范围/全量历史读取 | M0-1 |
+| M1-5 | 钩子安装器 | 全局 hooksPath + `--local`、旧钩子链式兼容、启动器生成 | M1-4 |
+| M1-6 | `init` 流程 | 初始白名单生成（内置排除清单 + 用户确认）、配置与词表模板 | M1-1, M1-5 |
+| M1-7 | 钩子执行器 | pre-commit 检查；pre-push 扫描 + `[checks] pre_push` 门禁 | M1-1~M1-4 |
+| M1-8 | `audit` 与绕过通道 | `--local` / `--history` / `--json`、`GITWARDEN_BYPASS` 留痕日志 | M1-1~M1-4 |
+| M1-9 | `status` / `doctor` / `uninstall` 完整化 | 与需求文档 4.4–4.6 一致 | M1-5, M1-8 |
+| M1-10 | Dogfooding 与发布 | 自身 `.gitwarden.toml`、CI 跑 `gitwarden audit`、双语文档、验收用例全过、发布 `v0.1.0` | 全部 |
+
+**建议开发顺序**：`M0-1 → M0-2 / M0-3 → M0-4 / M0-5 → M1-1 与 M1-2 / M1-3 可并行 → M1-4 → M1-5 → M1-6 → M1-7 → M1-8 → M1-9 → M1-10`。
+
+**里程碑出口标准**：
+
+- **M0 出口**：可编辑安装；`gitwarden --help` 正常；配置校验有测试；`doctor` 可用；CI 在 Windows / macOS / Linux 全绿。
+- **M1 出口**：`docs/requirements.md` 第 6 节 15 条验收用例全部通过（尽量自动化）；三平台钩子行为一致；dogfooding 生效；`v0.1.0` 发布。
+
+### 8.2 MVP 明确不做（Out of Scope）
+
+**留待后续阶段（已规划，不在 MVP 实现）**
+
+- P1：GitHub Actions workflow 生成、Branch Protection / Rulesets 与 required checks 配置、secret scanning 与 push protection 开启、`audit --remote` 远端验证；
+- P2：跨环境安装脚本、`gitwarden fix` 与 `git-filter-repo` 历史清理集成、组织级 / 多仓库策略、GitHub App。
+
+**永久非目标（不做）**
+
+- 不做密钥轮换 / 吊销（只提示已泄露密钥需立即轮换）；
+- 不替代 SAST / 依赖漏洞扫描；
+- 不承诺防住拥有管理员权限且恶意绕过规则的人；
+- 不做 IDE 扩展、GUI 配置界面、SaaS 服务；
+- MVP 不发布 npm 包（仅预留空闲包名）；
+- 不提供中文 CLI 输出（文档双语的 README 即可）；
+- 不限制 AI Agent 正常编码，只限制公开边界与提交 / 推送门禁。
+
+### 8.3 范围变更控制
+
+- 任何超出 `docs/requirements.md` 与本节范围的改动，必须先提 Issue 说明价值、成本与替代方案，由 Owner 确认并更新需求文档决策记录（重大技术方案补 ADR）后才能实施。
+- 「顺手小改」不属于任何 Issue 时，先记 Issue，不直接夹带进当前 PR。
+
+---
+
+## 9. Definition of Ready / Definition of Done
+
+**DoR（任务可开工）**
+
+- [ ] 问题与目标清晰，验收标准可验证
+- [ ] 已对应需求文档条目或验收用例编号（或已补 ADR）
+- [ ] 范围内 / 范围外明确，依赖与风险已识别
+- [ ] 测试要点已列出
+
+**DoD（任务算完成）**
+
+- [ ] 实现与测试齐备，对应验收用例验证通过
+- [ ] `uv run ruff check .`、`uv run ruff format --check .`、`uv run pytest -q` 全过
+- [ ] CI 必需检查全绿
+- [ ] 相关文档已更新（需求 / README / CHANGELOG / ADR）
+- [ ] 三道审核通过（公开隐私、边界文档、代码），diff 干净无敏感内容
+- [ ] PR 已自审 + 核心模块有第二评审，已 Squash 合并并删除分支
+
+---
+
+## 10. 模板附录
+
+### 10.1 Issue 模板
+
+```markdown
+## 背景 / 问题
+
+## 目标与验收标准
+- [ ] ...
+
+## 范围
+- 包含：
+- 不包含：
+
+## 对应需求 / 验收用例
+- requirements.md §x.x / 验收用例 #n
+
+## 测试要点
+
+## 风险与备注
+```
+
+### 10.2 PR 模板
+
+```markdown
+## 关联 Issue
+Closes #
+
+## 变更内容（What & Why）
+
+## 测试与验证
+- [ ] `uv run ruff check .`
+- [ ] `uv run ruff format --check .`
+- [ ] `uv run pytest -q`
+- [ ] 对应验收用例：#n
+
+## 风险与回滚
+
+## 自审清单
+- [ ] 改动限定在 Issue 范围内
+- [ ] 已通过三道审核（公开隐私 / 边界文档 / 代码）
+- [ ] 文档与 CHANGELOG 已按需更新
+```
+
+### 10.3 ADR 模板
+
+```markdown
+# ADR-XXXX: <决策标题>
+
+- 日期：YYYY-MM-DD
+- 状态：提议 / 已接受 / 已废弃
+
+## 背景与问题
+
+## 可选方案
+1. ...
+2. ...
+
+## 决策
+选择：...；原因：...
+
+## 后果与影响
+- 正面：
+- 负面 / 风险：
+```
+
+### 10.4 CHANGELOG 模板（Keep a Changelog）
+
+```markdown
+## [Unreleased]
+
+### Added
+### Changed
+### Fixed
+### Removed
+### Security
+```
