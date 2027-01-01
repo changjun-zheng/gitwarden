@@ -14,6 +14,7 @@ from gitwarden.config import (
     ConfigError,
     load_config,
     load_repo_config,
+    parse_config,
 )
 
 
@@ -360,3 +361,47 @@ def test_github_must_be_a_table_when_present(tmp_path: Path) -> None:
 
     with pytest.raises(ConfigError, match=r"\[github\] must be a table"):
         load_config(path)
+
+
+def test_allowlist_fields_default_to_empty() -> None:
+    config = parse_config({"paths": {"allow": ["README.md"]}})
+    assert config.privacy.identifiers_allowlist == ()
+    assert config.privacy.emails_allowlist == ()
+    assert config.privacy.local_paths_allowlist == ()
+    assert config.secrets.allowlist == ()
+
+
+def test_allowlist_fields_are_parsed() -> None:
+    email = "maintainer" + "@" + "example.org"
+    config = parse_config(
+        {
+            "paths": {"allow": ["README.md"]},
+            "privacy": {
+                "identifiers_allowlist": ["Alias"],
+                "emails_allowlist": [email],
+                "local_paths_allowlist": ["D:/Users/example/"],
+            },
+            "secrets": {"allowlist": ["EXAMPLE"]},
+        }
+    )
+    assert config.privacy.identifiers_allowlist == ("Alias",)
+    assert config.privacy.emails_allowlist == (email,)
+    assert config.privacy.local_paths_allowlist == ("D:/Users/example/",)
+    assert config.secrets.allowlist == ("EXAMPLE",)
+
+
+def test_allowlist_fields_must_be_string_arrays() -> None:
+    with pytest.raises(ConfigError, match="privacy.emails_allowlist"):
+        parse_config(
+            {
+                "paths": {"allow": ["README.md"]},
+                "privacy": {"emails_allowlist": "not-a-list"},
+            }
+        )
+    with pytest.raises(ConfigError, match="secrets.allowlist"):
+        parse_config(
+            {
+                "paths": {"allow": ["README.md"]},
+                "secrets": {"allowlist": [1]},
+            }
+        )

@@ -14,3 +14,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configuration loader and strict schema validation for `.gitwarden.toml`.
 - Environment diagnostics via `gitwarden doctor` (Python, git, POSIX shell, config, identifiers file, launcher, optional gitleaks).
 - GitHub Actions CI workflow (`lint` + cross-platform `test` matrix for Python 3.11–3.13).
+- Scanning core modules: path allowlist matching, privacy scanners (identifiers, emails, local paths), built-in secret patterns, and optional gitleaks adapter (`auto`/`required`/`off`).
+- Config-level allowlist fields: `privacy.identifiers_allowlist`, `privacy.emails_allowlist`, `privacy.local_paths_allowlist`, `secrets.allowlist`.

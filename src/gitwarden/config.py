@@ -24,9 +24,12 @@ _PRIVACY_KEYS = frozenset(
         "block_emails",
         "block_local_paths",
         "allow_placeholder_users",
+        "identifiers_allowlist",
+        "emails_allowlist",
+        "local_paths_allowlist",
     }
 )
-_SECRETS_KEYS = frozenset({"builtin", "gitleaks"})
+_SECRETS_KEYS = frozenset({"builtin", "gitleaks", "allowlist"})
 _CHECKS_KEYS = frozenset({"pre_push"})
 
 
@@ -58,6 +61,9 @@ class PrivacyConfig:
     block_emails: bool = True
     block_local_paths: bool = True
     allow_placeholder_users: tuple[str, ...] = DEFAULT_PLACEHOLDER_USERS
+    identifiers_allowlist: tuple[str, ...] = ()
+    emails_allowlist: tuple[str, ...] = ()
+    local_paths_allowlist: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -66,6 +72,7 @@ class SecretsConfig:
 
     builtin: bool = True
     gitleaks: str = "auto"
+    allowlist: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -239,6 +246,19 @@ def parse_config(data: Mapping[str, Any]) -> Config:
         "privacy.allow_placeholder_users",
         allow_empty=True,
     )
+    identifiers_allowlist = _expect_string_list(
+        privacy_data.get("identifiers_allowlist", []),
+        "privacy.identifiers_allowlist",
+        allow_empty=True,
+    )
+    emails_allowlist = _expect_string_list(
+        privacy_data.get("emails_allowlist", []), "privacy.emails_allowlist", allow_empty=True
+    )
+    local_paths_allowlist = _expect_string_list(
+        privacy_data.get("local_paths_allowlist", []),
+        "privacy.local_paths_allowlist",
+        allow_empty=True,
+    )
 
     secrets_data = _get_table(data, "secrets")
     _reject_unknown_keys(secrets_data, _SECRETS_KEYS, "secrets")
@@ -246,6 +266,11 @@ def parse_config(data: Mapping[str, Any]) -> Config:
     gitleaks = secrets_data.get("gitleaks", "auto")
     if not isinstance(gitleaks, str) or gitleaks not in GITLEAKS_MODES:
         raise ConfigError("secrets.gitleaks must be one of: auto, required, off")
+    secrets_allowlist = _expect_string_list(
+        secrets_data.get("allowlist", []),
+        "secrets.allowlist",  # gitleaks:allow
+        allow_empty=True,
+    )
 
     checks_data = _get_table(data, "checks")
     _reject_unknown_keys(checks_data, _CHECKS_KEYS, "checks")
@@ -265,8 +290,11 @@ def parse_config(data: Mapping[str, Any]) -> Config:
             block_emails=block_emails,
             block_local_paths=block_local_paths,
             allow_placeholder_users=placeholder_users,
+            identifiers_allowlist=identifiers_allowlist,
+            emails_allowlist=emails_allowlist,
+            local_paths_allowlist=local_paths_allowlist,
         ),
-        secrets=SecretsConfig(builtin=builtin, gitleaks=gitleaks),
+        secrets=SecretsConfig(builtin=builtin, gitleaks=gitleaks, allowlist=secrets_allowlist),
         checks=ChecksConfig(pre_push=pre_push),
     )
 
