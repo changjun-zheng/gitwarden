@@ -32,7 +32,8 @@ def _looks_binary(content: bytes) -> bool:
     return b"\x00" in content[:BINARY_PROBE_BYTES]
 
 
-def _load_identifiers(config: Config, findings: list[Finding]) -> list[str]:
+def load_identifiers_with_findings(config: Config, findings: list[Finding]) -> list[str]:
+    """Load the identifiers list, appending a fail-closed finding when unavailable."""
     if not config.privacy.block_identifiers:
         return []
     try:
@@ -46,6 +47,9 @@ def _load_identifiers(config: Config, findings: list[Finding]) -> list[str]:
             )
         )
         return []
+
+
+_load_identifiers = load_identifiers_with_findings
 
 
 def _scan_text_files(
@@ -101,11 +105,12 @@ def scan_snapshot(files: Mapping[str, bytes], config: Config) -> list[Finding]:
     return findings
 
 
-def _scan_added_line(
+def scan_added_line(
     line: git.AddedLine,
     config: Config,
     identifiers: list[str],
 ) -> list[Finding]:
+    """Scan one added diff line with privacy and built-in secret rules."""
     raw_findings = privacy.scan_privacy(
         line.text, config.privacy, identifiers=identifiers, path=line.path
     )
@@ -116,6 +121,9 @@ def _scan_added_line(
             )
         )
     return [replace(finding, line=line.line) for finding in raw_findings]
+
+
+_scan_added_line = scan_added_line
 
 
 def _run_pre_push_check(command: str, repo: Path) -> Finding | None:
@@ -211,7 +219,7 @@ def check_pre_push(repo: Path, stdin_text: str) -> HookReport:
         for finding in _path_findings(policy, [change.path for change in changes], deleted=deleted):
             findings.append(replace(finding, commit=commit))
         for added in git.added_lines(repo, commit):
-            for finding in _scan_added_line(added, config, identifiers):
+            for finding in scan_added_line(added, config, identifiers):
                 findings.append(replace(finding, commit=commit))
 
     final_shas: list[str] = []

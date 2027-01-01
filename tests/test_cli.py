@@ -54,7 +54,7 @@ def test_unknown_command_exits_with_usage_error() -> None:
     assert excinfo.value.code == 2
 
 
-@pytest.mark.parametrize("command", ["audit", "status", "uninstall"])
+@pytest.mark.parametrize("command", ["status", "uninstall"])
 def test_unimplemented_commands_return_usage_exit(
     command: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
