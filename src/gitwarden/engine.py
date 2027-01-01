@@ -1,0 +1,246 @@
+"""Scanning engine shared by hooks and audit."""
+
+from __future__ import annotations
+
+import shlex
+import subprocess
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from gitwarden import git, paths, privacy, secrets
+from gitwarden.config import CONFIG_FILENAME, Config, load_repo_config
+from gitwarden.findings import SEVERITY_ERROR, Finding
+
+BINARY_PROBE_BYTES = 8192
+
+
+@dataclass(frozen=True)
+class HookReport:
+    """Result of a hook evaluation."""
+
+    protected: bool
+    findings: tuple[Finding, ...]
+
+    @property
+    def ok(self) -> bool:
+        """Whether no blocking finding was produced."""
+        return not any(finding.blocking for finding in self.findings)
+
+
+def _looks_binary(content: bytes) -> bool:
+    return b"\x00" in content[:BINARY_PROBE_BYTES]
+
+
+def _load_identifiers(config: Config, findings: list[Finding]) -> list[str]:
+    if not config.privacy.block_identifiers:
+        return []
+    try:
+        return privacy.load_identifiers(config.privacy)
+    except privacy.IdentifiersFileError as exc:
+        findings.append(
+            Finding(
+                rule="privacy.identifiers-missing",
+                severity=SEVERITY_ERROR,
+                message=f"{exc} — create the file or set privacy.block_identifiers = false",
+            )
+        )
+        return []
+
+
+def _scan_text_files(
+    files: Mapping[str, bytes], config: Config, identifiers: list[str]
+) -> list[Finding]:
+    findings: list[Finding] = []
+    for path, content in files.items():
+        if _looks_binary(content):
+            continue
+        text = content.decode("utf-8", errors="replace")
+        findings.extend(
+            privacy.scan_privacy(text, config.privacy, identifiers=identifiers, path=path)
+        )
+        if config.secrets.builtin:
+            findings.extend(
+                secrets.scan_builtin_secrets(text, allowlist=config.secrets.allowlist, path=path)
+            )
+    return findings
+
+
+def _path_findings(
+    policy: paths.PathPolicy,
+    candidates: Iterable[str],
+    *,
+    deleted: Iterable[str] = (),
+) -> list[Finding]:
+    disallowed = policy.disallowed(candidates, deleted=deleted)
+    return [
+        Finding(
+            rule="path.not-allowed",
+            severity=SEVERITY_ERROR,
+            path=path,
+            message=(
+                f'path "{path}" is not allowed by [paths] allow — move it, remove it, '
+                "or add an allow rule"
+            ),
+        )
+        for path in disallowed
+    ]
+
+
+def scan_snapshot(files: Mapping[str, bytes], config: Config) -> list[Finding]:
+    """Scan a mapping of repository-relative paths to raw bytes.
+
+    Runs path allowlist checks first, then privacy and secret scans over text
+    files. Binary files are skipped for text-based privacy rules but still
+    participate in the gitleaks snapshot.
+    """
+    findings = _path_findings(paths.PathPolicy.from_patterns(config.paths.allow), files.keys())
+    identifiers = _load_identifiers(config, findings)
+    findings.extend(_scan_text_files(files, config, identifiers))
+    findings.extend(secrets.run_gitleaks_snapshot(files, config.secrets))
+    return findings
+
+
+def _scan_added_line(
+    line: git.AddedLine,
+    config: Config,
+    identifiers: list[str],
+) -> list[Finding]:
+    raw_findings = privacy.scan_privacy(
+        line.text, config.privacy, identifiers=identifiers, path=line.path
+    )
+    if config.secrets.builtin:
+        raw_findings.extend(
+            secrets.scan_builtin_secrets(
+                line.text, allowlist=config.secrets.allowlist, path=line.path
+            )
+        )
+    return [replace(finding, line=line.line) for finding in raw_findings]
+
+
+def _run_pre_push_check(command: str, repo: Path) -> Finding | None:
+    try:
+        argv = [arg.strip('"').strip("'") for arg in shlex.split(command, posix=False)]
+    except ValueError as exc:
+        return Finding(
+            rule="checks.pre-push-failed",
+            severity=SEVERITY_ERROR,
+            message=(
+                f"cannot parse pre-push check command {command!r}: {exc} — fix [checks] pre_push"
+            ),
+        )
+    argv = [arg for arg in argv if arg]
+    if not argv:
+        return Finding(
+            rule="checks.pre-push-failed",
+            severity=SEVERITY_ERROR,
+            message="empty pre-push check command — remove it or provide a command",
+        )
+    try:
+        completed = subprocess.run(
+            argv,
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+    except OSError as exc:
+        return Finding(
+            rule="checks.pre-push-failed",
+            severity=SEVERITY_ERROR,
+            message=(
+                f"pre-push check {command!r} could not be executed: {exc} — "
+                "install it or update [checks] pre_push"
+            ),
+        )
+    if completed.returncode != 0:
+        output_lines = (completed.stdout + "\n" + completed.stderr).strip().splitlines()
+        tail = " | ".join(output_lines[-5:]) if output_lines else ""
+        detail = f": {tail}" if tail else ""
+        return Finding(
+            rule="checks.pre-push-failed",
+            severity=SEVERITY_ERROR,
+            message=(
+                f"pre-push check {command!r} failed with exit code {completed.returncode}"
+                f"{detail} — fix the failure before pushing"
+            ),
+        )
+    return None
+
+
+def check_pre_commit(repo: Path) -> HookReport:
+    """Evaluate the pre-commit guard for a repository.
+
+    Repositories without ``.gitwarden.toml`` are left untouched.
+    """
+    if not (repo / CONFIG_FILENAME).exists():
+        return HookReport(protected=False, findings=())
+    config = load_repo_config(repo)
+    files = git.index_files(repo)
+    findings = scan_snapshot(files, config)
+    return HookReport(protected=True, findings=tuple(findings))
+
+
+def check_pre_push(repo: Path, stdin_text: str) -> HookReport:
+    """Evaluate the pre-push guard for the pushed ref updates on stdin."""
+    if not (repo / CONFIG_FILENAME).exists():
+        return HookReport(protected=False, findings=())
+    config = load_repo_config(repo)
+    findings: list[Finding] = []
+    identifiers = _load_identifiers(config, findings)
+
+    try:
+        updates = git.parse_push_updates(stdin_text)
+        commits = git.commits_in_push(repo, updates)
+    except git.GitError as exc:
+        findings.append(
+            Finding(
+                rule="git.pre-push-input",
+                severity=SEVERITY_ERROR,
+                message=f"{exc} — fail closed; cannot determine pushed commits",
+            )
+        )
+        return HookReport(protected=True, findings=tuple(findings))
+
+    policy = paths.PathPolicy.from_patterns(config.paths.allow)
+    for commit in commits:
+        changes = git.changed_paths(repo, commit)
+        deleted = [change.path for change in changes if change.status == "D"]
+        for finding in _path_findings(policy, [change.path for change in changes], deleted=deleted):
+            findings.append(replace(finding, commit=commit))
+        for added in git.added_lines(repo, commit):
+            for finding in _scan_added_line(added, config, identifiers):
+                findings.append(replace(finding, commit=commit))
+
+    final_shas: list[str] = []
+    for update in updates:
+        if update.local_sha == git.ZERO_SHA:
+            continue
+        if update.local_sha not in final_shas:
+            final_shas.append(update.local_sha)
+    for sha in final_shas:
+        try:
+            files = git.tree_files(repo, sha)
+        except git.GitError as exc:
+            findings.append(
+                Finding(
+                    rule="git.pre-push-tree",
+                    severity=SEVERITY_ERROR,
+                    message=f"{exc} — fail closed; cannot inspect final pushed tree",
+                )
+            )
+            continue
+        for finding in _path_findings(policy, files.keys()):
+            findings.append(replace(finding, commit=sha))
+        for finding in _scan_text_files(files, config, identifiers):
+            findings.append(replace(finding, commit=sha))
+        for finding in secrets.run_gitleaks_snapshot(files, config.secrets):
+            findings.append(replace(finding, commit=sha))
+
+    for command in config.checks.pre_push:
+        failure = _run_pre_push_check(command, repo)
+        if failure is not None:
+            findings.append(failure)
+    return HookReport(protected=True, findings=tuple(findings))

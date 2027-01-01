@@ -142,7 +142,11 @@ def render_hook_script(
         '    if grep -q "GitWarden managed hook" "$hook_path" 2>/dev/null; then',
         "      return 0",
         "    fi",
-        '    "$hook_path" "$@"',
+        '    if [ -n "${GITWARDEN_STDIN_FILE:-}" ]; then',
+        '      "$hook_path" "$@" < "$GITWARDEN_STDIN_FILE"',
+        "    else",
+        '      "$hook_path" "$@"',
+        "    fi",
         "    status=$?",
         '    if [ "$status" -ne 0 ]; then',
         '      exit "$status"',
@@ -152,6 +156,20 @@ def render_hook_script(
         "}",
         "",
     ]
+    if hook_name == "pre-push":
+        lines.extend(
+            [
+                'gitwarden_stdin=$(mktemp "${TMPDIR:-/tmp}/gitwarden-pre-push.XXXXXX") || {',
+                '  echo "gitwarden: cannot create temporary stdin buffer" >&2',
+                "  exit 1",
+                "}",
+                "trap 'rm -f \"$gitwarden_stdin\"' EXIT HUP INT TERM",
+                'cat > "$gitwarden_stdin"',
+                'GITWARDEN_STDIN_FILE="$gitwarden_stdin"',
+                "export GITWARDEN_STDIN_FILE",
+                "",
+            ]
+        )
     for static_hook in chain_static_hooks:
         lines.append(f'run_chained_hook {shell_quote(static_hook.as_posix())} "$@"')
     if chain_repo_local:
@@ -163,19 +181,34 @@ def render_hook_script(
                 "fi",
             ]
         )
-    lines.extend(
-        [
-            "",
-            f"LAUNCHER={shell_quote(launcher_path)}",
-            'if [ ! -x "$LAUNCHER" ]; then',
-            '  echo "gitwarden: launcher missing or not executable: $LAUNCHER; '
-            "run 'gitwarden init'\" >&2",
-            "  exit 1",
-            "fi",
-            f'exec "$LAUNCHER" {hook_name} "$@"',
-            "",
-        ]
-    )
+    lines.extend(["", f"LAUNCHER={shell_quote(launcher_path)}"])
+    if hook_name == "pre-push":
+        lines.extend(
+            [
+                'if [ ! -x "$LAUNCHER" ]; then',
+                '  echo "gitwarden: launcher missing or not executable: $LAUNCHER; '
+                "run 'gitwarden init'\" >&2",
+                "  exit 1",
+                "fi",
+                "set +e",
+                '"$LAUNCHER" pre-push "$@" < "$gitwarden_stdin"',
+                "status=$?",
+                "exit $status",
+                "",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                'if [ ! -x "$LAUNCHER" ]; then',
+                '  echo "gitwarden: launcher missing or not executable: $LAUNCHER; '
+                "run 'gitwarden init'\" >&2",
+                "  exit 1",
+                "fi",
+                f'exec "$LAUNCHER" {hook_name} "$@"',
+                "",
+            ]
+        )
     return "\n".join(lines)
 
 

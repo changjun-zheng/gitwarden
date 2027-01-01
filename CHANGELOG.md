@@ -18,3 +18,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Config-level allowlist fields: `privacy.identifiers_allowlist`, `privacy.emails_allowlist`, `privacy.local_paths_allowlist`, `secrets.allowlist`.
 - Git data access layer (`git.py`) for index/tree blobs, commit diffs, added lines, pre-push ranges, and full history.
 - `gitwarden init` workflow: allowlist generation with built-in exclusions, `.gitwarden.toml` generation, identifiers template, global/local hook installation with chained original hooks, and launcher generation; `--yes` for non-interactive use.
+- Hook entry executor (`python -m gitwarden.hook_entry`): pre-commit staged-tree scanning, pre-push range/added-line/final-tree scanning with `[checks] pre_push` fail-closed execution, explicit `GITWARDEN_BYPASS` logging to `.git/gitwarden/bypass.log`, and buffered pre-push stdin so chained original hooks and GitWarden both receive push updates.
