@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from gitwarden import bypass, engine, git, hooks, paths, privacy, secrets
+from gitwarden import ai, bypass, engine, git, hooks, paths, privacy, secrets
 from gitwarden.config import CONFIG_FILENAME, Config, ConfigError, load_repo_config
 from gitwarden.findings import (
     SEVERITY_ERROR,
@@ -124,6 +124,8 @@ def _audit_local(repo: Path, config: Config) -> tuple[list[Finding], list[dict[s
                 secrets.scan_builtin_secrets(text, allowlist=config.secrets.allowlist, path=path)
             )
     findings.extend(secrets.run_gitleaks_snapshot(worktree_files, config.secrets))
+    if config.ai.enabled and worktree_files and not any(finding.blocking for finding in findings):
+        findings.extend(ai.review_snapshot(worktree_files, config))
 
     install = hooks.inspect_install(repo)
     if install.mode == "none":

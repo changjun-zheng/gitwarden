@@ -275,12 +275,23 @@ LICENSE
 | M1-9 | `status` / `doctor` / `uninstall` 完整化 | 与需求文档 4.4–4.6 一致 | M1-5, M1-8 |
 | M1-10 | Dogfooding 与发布 | 自身 `.gitwarden.toml`、CI 跑 `gitwarden audit`、双语文档、验收用例全过、发布 `v0.1.0` | 全部 |
 
-**建议开发顺序**：`M0-1 → M0-2 / M0-3 → M0-4 / M0-5 → M1-1 与 M1-2 / M1-3 可并行 → M1-4 → M1-5 → M1-6 → M1-7 → M1-8 → M1-9 → M1-10`。
+**M2 可选 AI 审查（2027-01-02 新增，v0.2.0）**：
+
+| 编号 | 工作项 | 交付物 / 完成标准 | 依赖 |
+|---|---|---|---|
+| M2-1 | `[ai]` 配置与校验 | schema、默认关闭、provider/mode/超时/预算校验、拒绝内联 `api_key`、`init` 生成示例段 | M0-3 |
+| M2-2 | AI Provider 客户端 | 标准库 `urllib.request`；OpenAI/Anthropic 兼容协议、Key 解析（env + `~/.config/gitwarden/ai_key`）、快照预算、JSON 响应校验 | M2-1 |
+| M2-3 | 双重审查接线 | pre-commit / pre-push / audit --local 静态通过后调用 AI；blocking/advisory/fail_closed 语义；静态失败跳过 AI | M2-2, M1-7, M1-8 |
+| M2-4 | 状态与诊断 | `status` / `doctor` 展示 AI 就绪状态（不泄露 Key、不发网络请求） | M2-1 |
+| M2-5 | 测试、文档与发布 | mock HTTP 测试覆盖、需求 §4.13、ADR 0001、双语 README、CHANGELOG、验收用例 16–20 通过、发布 `v0.2.0` | M2-3, M2-4 |
+
+**建议开发顺序**：`M0-1 → M0-2 / M0-3 → M0-4 / M0-5 → M1-1 与 M1-2 / M1-3 可并行 → M1-4 → M1-5 → M1-6 → M1-7 → M1-8 → M1-9 → M1-10 → M2-1 → M2-2 → M2-3 → M2-4 → M2-5`。
 
 **里程碑出口标准**：
 
 - **M0 出口**：可编辑安装；`gitwarden --help` 正常；配置校验有测试；`doctor` 可用；CI 在 Windows / macOS / Linux 全绿。
 - **M1 出口**：`docs/requirements.md` 第 6 节 15 条验收用例全部通过（尽量自动化）；三平台钩子行为一致；dogfooding 生效；`v0.1.0` 发布。
+- **M2 出口**：`docs/requirements.md` 第 6 节验收用例 16–20 通过（mock HTTP，不访问真实模型）；`status` / `doctor` 正确展示 AI 状态且不泄露 Key；双语文档与 ADR 更新；`v0.2.0` 发布。
 
 ### 8.2 MVP 明确不做（Out of Scope）
 
@@ -297,7 +308,8 @@ LICENSE
 - 不做 IDE 扩展、GUI 配置界面、SaaS 服务；
 - MVP 不发布 npm 包（仅预留空闲包名）；
 - 不提供中文 CLI 输出（文档双语的 README 即可）；
-- 不限制 AI Agent 正常编码，只限制公开边界与提交 / 推送门禁。
+- 不限制 AI Agent 正常编码，只限制公开边界与提交 / 推送门禁；
+- M2 的 AI 审查不做自动修复、多模型投票、Agent 工具调用、历史逐 commit 审查，也不新增第三方运行时依赖。
 
 ### 8.3 范围变更控制
 

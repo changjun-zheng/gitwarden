@@ -6,7 +6,7 @@
 
 GitWarden turns repository hygiene rules into hard, verifiable gates: path allowlists, personal-identifier and secret scanning, pre-push test checks, and an audit command that verifies both the working tree and the full Git history.
 
-> **Status:** v0.1.0 — local guard MVP. Zero third-party runtime dependencies (Python 3.11+ standard library only). PyPI publishing is not done yet; run from source for now.
+> **Status:** v0.2.0 — local guard MVP plus optional AI public-boundary review. Zero third-party runtime dependencies (Python 3.11+ standard library only). PyPI publishing is not done yet; run from source for now.
 
 ## Why GitWarden
 
@@ -14,14 +14,15 @@ GitWarden turns repository hygiene rules into hard, verifiable gates: path allow
 - Deleting files does not clean Git history, and local hooks can be skipped with `--no-verify`.
 - GitWarden makes the public boundary a hard gate: policy as code in `.gitwarden.toml`, enforced by Git hooks, and verifiable with `gitwarden audit`.
 
-## Features (v0.1.0)
+## Features (v0.2.0)
 
 - **`gitwarden init`** — generate `.gitwarden.toml` from tracked files after excluding built-in internal artifacts (`openspec/`, `AGENTS.md`, `CLAUDE.md`, `.cursor/`, `.idea/`, `*.iml`), create the identifiers template, write a launcher, and install hooks globally (default) or with `--local`. Existing hooks are chained and receive pre-push stdin correctly.
-- **`gitwarden audit`** — audit tracked paths, file content, hook installation, and bypass records (`--local`), scan every commit's changed paths and added lines (`--history`), and emit stable machine-readable output (`--json`).
-- **`gitwarden status`** — show configuration validity, hook installation mode, launcher state, identifiers file, gitleaks availability, and recent bypass records.
-- **`gitwarden doctor`** — check Python, Git, POSIX shell (Git Bash on Windows), config, identifiers file, launcher interpreter, installed hook files, and optional gitleaks.
+- **`gitwarden audit`** — audit tracked paths, file content, hook installation, and bypass records (`--local`), scan every commit's changed paths and added lines (`--history`), and emit stable machine-readable output (`--json`). With `[ai] enabled = true`, `--local` also runs AI review after static checks pass.
+- **`gitwarden status`** — show configuration validity, hook installation mode, launcher state, identifiers file, gitleaks availability, AI review readiness (without revealing key values), and recent bypass records.
+- **`gitwarden doctor`** — check Python, Git, POSIX shell (Git Bash on Windows), config, identifiers file, launcher interpreter, installed hook files, optional gitleaks, and local AI review readiness (no network request).
 - **`gitwarden uninstall`** — remove GitWarden hooks and launcher, restore the previous `core.hooksPath`, and keep your config and identifiers file untouched.
 - **Scanners** — path allowlist, personal identifiers list, email addresses, local user paths, built-in secret patterns (private keys, GitHub tokens, `sk-` API keys, AWS access keys), and optional gitleaks integration (`auto` / `required` / `off`). Matched sensitive values are masked in reports.
+- **Optional AI review** — configure an OpenAI-compatible or Anthropic-compatible endpoint, custom `base_url`, model, and API key source. When enabled, AI review runs as a second layer after static checks pass in `pre-commit`, `pre-push`, and `audit --local`. Defaults to blocking-on-error with fail-closed behavior; `advisory` mode is available.
 - **Explicit bypass** — `GITWARDEN_BYPASS="reason" git commit` (or `git push`) skips GitWarden checks and appends a JSON Lines record to `.git/gitwarden/bypass.log`, which `audit` reports. An empty reason never bypasses anything.
 
 ## Quick start
@@ -86,18 +87,79 @@ allowlist = []
 [checks]
 # Commands run in repository root before push; missing/failing commands block.
 pre_push = ["ruff check .", "ruff format --check .", "pytest -q"]
+
+[ai]
+# Optional second-layer AI review; off by default.
+enabled = false
+provider = "openai"                 # or "anthropic"
+base_url = ""                       # empty = provider default; env GITWARDEN_AI_BASE_URL overrides
+model = ""                          # required when enabled; env GITWARDEN_AI_MODEL overrides
+api_key_env = "GITWARDEN_AI_API_KEY"
+mode = "blocking"                   # "blocking" or "advisory"
+timeout_seconds = 60
+max_input_bytes = 120000
+fail_closed = true
 ```
 
 - The repository is protected only when `.gitwarden.toml` exists at its root; repositories without it pass through untouched, while existing hooks are still chained.
 - `pre-commit` checks staged paths and content. `pre-push` checks pushed commit paths, added lines, the final pushed tree, and runs `[checks] pre_push` fail closed.
 - The personal identifiers file is one entry per line (`#` comments and blank lines ignored). A missing file blocks commits unless `block_identifiers = false`.
+- API keys must never be placed in `.gitwarden.toml` (`api_key` is rejected as an unknown key). Use an environment variable or the per-user key file.
 
-## Limitations and non-goals (MVP)
+## Optional AI review
+
+AI review is a second layer: static checks always run first and remain the hard gate. If static checks (or `[checks] pre_push` commands) have any blocking finding, GitWarden blocks and does not call a model.
+
+Configure `.gitwarden.toml` for your endpoint:
+
+```toml
+[ai]
+enabled = true
+provider = "openai"                       # OpenAI-compatible
+base_url = "https://api.example.com/v1"   # custom gateway/base URL
+model = "your-model"
+api_key_env = "MY_AI_API_KEY"             # or save key in ~/.config/gitwarden/ai_key
+mode = "blocking"                         # or "advisory"
+fail_closed = true
+```
+
+For an Anthropic-compatible endpoint use:
+
+```toml
+[ai]
+enabled = true
+provider = "anthropic"
+base_url = "https://api.anthropic.com"    # /v1 is appended when missing
+model = "your-claude-model"
+api_key_env = "ANTHROPIC_API_KEY"
+mode = "blocking"
+```
+
+Then provide the key via the configured environment variable (or write it as the first non-empty line of `~/.config/gitwarden/ai_key`):
+
+```bash
+export MY_AI_API_KEY="..."                  # shell only; never commit the key
+uv run gitwarden doctor                     # checks settings/key locally, no network request
+uv run gitwarden status                     # shows readiness without key value
+uv run gitwarden audit --local              # static checks, then AI review when enabled
+```
+
+Protocol and behavior notes:
+
+- **Endpoints:** OpenAI-compatible sends `POST {base_url}/chat/completions` with `Authorization: Bearer <key>`; Anthropic-compatible sends `POST {base_url}/v1/messages` (or `{base_url}/messages` if base ends with `/v1`) with `x-api-key` and `anthropic-version: 2023-06-01`.
+- **Key resolution:** `ai.api_key_env` environment variable → `GITWARDEN_AI_API_KEY` fallback → `~/.config/gitwarden/ai_key`. Keys are never printed, logged, written to findings, or included in the request body.
+- **Trigger points:** `pre-commit` (staged snapshot), `pre-push` (final pushed tree), and `audit --local` (tracked worktree) each run one AI request after static checks pass. `audit --history` does not call AI.
+- **Findings:** AI findings use rule `ai.review` with `error` / `warning` / `info`. In `blocking` mode `error` blocks; `warning`/`info` are non-blocking. In `advisory` mode all AI findings become non-blocking (`[advisory]` prefix).
+- **Failures:** missing key, timeout, HTTP error, or invalid response produce `ai.review-failed`; this blocks when `fail_closed = true` (default) and is a warning when false.
+- **Data boundary:** the text snapshot is sorted, skips binary files, is clipped to `max_input_bytes` with a truncation marker, and is sent to the endpoint you configure. The prompt treats repository content as untrusted data to reduce prompt-injection risk. Enable it only with an endpoint you trust for your repository content.
+
+## Limitations and non-goals
 
 - `--no-verify` bypasses local hooks and GitWarden cannot intercept it locally; server-side protection (GitHub branch protection, push protection, CI workflow generation) is a future stage.
 - `audit --history` only reports historical issues; it does not rewrite history. If sensitive content has entered history, stop publishing and clean history before pushing.
 - GitWarden does not replace SAST, dependency scanning, or secret rotation; if a real secret was committed, rotate it immediately.
-- Only local P0 guardrails are in scope for v0.1.0.
+- AI review can miss or misclassify issues and does not modify code, fix findings, call tools, or guarantee compatibility with vendor-specific private extensions. Static checks, test gates, and human review remain necessary.
+- Only local P0 guardrails plus optional AI review are in scope for v0.2.0.
 
 ## Development
 
@@ -113,8 +175,9 @@ uv run gitwarden --help
 
 Project documentation:
 
-- [Requirements (MVP)](docs/requirements.md)
+- [Requirements](docs/requirements.md)
 - [Development process](docs/development-process.md)
+- [ADR 0001: Optional AI review](docs/adr/0001-optional-ai-review.md)
 
 ## License
 

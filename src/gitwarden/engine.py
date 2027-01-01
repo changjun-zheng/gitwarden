@@ -8,7 +8,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from gitwarden import git, paths, privacy, secrets
+from gitwarden import ai, git, paths, privacy, secrets
 from gitwarden.config import CONFIG_FILENAME, Config, load_repo_config
 from gitwarden.findings import SEVERITY_ERROR, Finding
 
@@ -178,6 +178,15 @@ def _run_pre_push_check(command: str, repo: Path) -> Finding | None:
     return None
 
 
+def _maybe_ai_review(files: Mapping[str, bytes], config: Config, findings: list[Finding]) -> None:
+    """Append AI findings only when enabled and the static layer has no blocker."""
+    if not config.ai.enabled or not files:
+        return
+    if any(finding.blocking for finding in findings):
+        return
+    findings.extend(ai.review_snapshot(files, config))
+
+
 def check_pre_commit(repo: Path) -> HookReport:
     """Evaluate the pre-commit guard for a repository.
 
@@ -188,6 +197,7 @@ def check_pre_commit(repo: Path) -> HookReport:
     config = load_repo_config(repo)
     files = git.index_files(repo)
     findings = scan_snapshot(files, config)
+    _maybe_ai_review(files, config, findings)
     return HookReport(protected=True, findings=tuple(findings))
 
 
@@ -223,6 +233,7 @@ def check_pre_push(repo: Path, stdin_text: str) -> HookReport:
                 findings.append(replace(finding, commit=commit))
 
     final_shas: list[str] = []
+    review_files: dict[str, bytes] = {}
     for update in updates:
         if update.local_sha == git.ZERO_SHA:
             continue
@@ -240,6 +251,7 @@ def check_pre_push(repo: Path, stdin_text: str) -> HookReport:
                 )
             )
             continue
+        review_files.update(files)
         for finding in _path_findings(policy, files.keys()):
             findings.append(replace(finding, commit=sha))
         for finding in _scan_text_files(files, config, identifiers):
@@ -251,4 +263,5 @@ def check_pre_push(repo: Path, stdin_text: str) -> HookReport:
         failure = _run_pre_push_check(command, repo)
         if failure is not None:
             findings.append(failure)
+    _maybe_ai_review(review_files, config, findings)
     return HookReport(protected=True, findings=tuple(findings))

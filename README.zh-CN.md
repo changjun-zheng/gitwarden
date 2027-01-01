@@ -6,7 +6,7 @@
 
 GitWarden 把仓库卫生规则变成可执行、可验证的硬门禁：路径白名单、个人标识符与密钥扫描、推送前测试门禁，以及同时覆盖当前文件树与完整 Git 历史的审计命令。
 
-> **状态：** v0.1.0 —— 本地守卫 MVP。零第三方运行时依赖（仅 Python 3.11+ 标准库）。暂未发布到 PyPI，请从源码运行。
+> **状态：** v0.2.0 —— 本地守卫 MVP + 可选 AI 公开边界审查。零第三方运行时依赖（仅 Python 3.11+ 标准库）。暂未发布到 PyPI，请从源码运行。
 
 ## 为什么需要 GitWarden
 
@@ -14,14 +14,15 @@ GitWarden 把仓库卫生规则变成可执行、可验证的硬门禁：路径�
 - 删除文件清不掉 Git 历史，本地钩子也可以被 `--no-verify` 跳过。
 - GitWarden 把公开边界做成硬门禁：策略写在版本化的 `.gitwarden.toml` 里，由 Git 钩子强制执行，并可用 `gitwarden audit` 验证。
 
-## 功能（v0.1.0）
+## 功能（v0.2.0）
 
 - **`gitwarden init`** —— 扫描已跟踪文件并剔除内置内部产物（`openspec/`、`AGENTS.md`、`CLAUDE.md`、`.cursor/`、`.idea/`、`*.iml`）后生成 `.gitwarden.toml`，创建词表模板、写入启动器，并安装全局（默认）或仓库级（`--local`）钩子；原钩子会被链式调用，pre-push 的 stdin 也会完整传递。
-- **`gitwarden audit`** —— 本地审计（`--local`）检查跟踪路径、文件内容、钩子安装状态与绕过记录；历史审计（`--history`）扫描所有 commit 的变更路径与新增行；`--json` 输出稳定的机器可读结构。
-- **`gitwarden status`** —— 展示配置合法性、钩子安装方式、启动器状态、词表文件、gitleaks 可用性与最近绕过记录。
-- **`gitwarden doctor`** —— 检查 Python、Git、POSIX shell（Windows 为 Git Bash）、配置、词表文件、启动器解释器、已安装钩子文件与可选 gitleaks。
+- **`gitwarden audit`** —— 本地审计（`--local`）检查跟踪路径、文件内容、钩子安装状态与绕过记录；历史审计（`--history`）扫描所有 commit 的变更路径与新增行；`--json` 输出稳定的机器可读结构。启用 `[ai]` 后，`--local` 在静态检查通过后追加 AI 审查。
+- **`gitwarden status`** —— 展示配置合法性、钩子安装方式、启动器状态、词表文件、gitleaks 可用性、AI 审查就绪状态（不显示 Key 值）与最近绕过记录。
+- **`gitwarden doctor`** —— 检查 Python、Git、POSIX shell（Windows 为 Git Bash）、配置、词表文件、AI 审查本地就绪状态、启动器解释器、已安装钩子文件与可选 gitleaks；不发起网络请求。
 - **`gitwarden uninstall`** —— 移除 GitWarden 钩子与启动器，恢复安装前的 `core.hooksPath`，保留配置与词表文件。
 - **扫描能力** —— 路径白名单、个人标识符词表、邮箱、本机用户路径、内置密钥模式（私钥块、GitHub Token、`sk-` API Key、AWS Access Key）以及可选 gitleaks 集成（`auto` / `required` / `off`）；报告中的敏感命中值会脱敏。
+- **可选 AI 审查** —— 支持配置兼容 OpenAI 或 Anthropic 协议的端点、自定义 `base_url`、模型名与 API Key 来源；启用后在 `pre-commit`、`pre-push`、`audit --local` 中于静态检查通过后自动执行第二层审查；默认 blocking-on-error 与 fail closed，可切换 advisory 模式。
 - **显式绕过** —— `GITWARDEN_BYPASS="原因" git commit`（或 push）会跳过 GitWarden 检查并向 `.git/gitwarden/bypass.log` 追加一行 JSON 记录，`audit` 可查看；空原因无效。
 
 ## 快速开始
@@ -86,17 +87,79 @@ allowlist = []
 [checks]
 # 推送前在仓库根目录按序执行的命令；命令缺失或非零都会阻断。
 pre_push = ["ruff check .", "ruff format --check .", "pytest -q"]
+
+[ai]
+# 可选 AI 第二层审查；默认关闭
+enabled = false
+provider = "openai"                 # 或 "anthropic"
+base_url = ""                       # 留空使用 provider 默认地址；环境变量 GITWARDEN_AI_BASE_URL 可覆盖
+model = ""                          # 启用时必填；环境变量 GITWARDEN_AI_MODEL 可覆盖
+api_key_env = "GITWARDEN_AI_API_KEY"
+mode = "blocking"                   # "blocking" 或 "advisory"
+timeout_seconds = 60
+max_input_bytes = 120000
+fail_closed = true
 ```
 
 - 只有仓库根目录存在 `.gitwarden.toml` 时才受保护；没有配置的仓库直接放行，但原有钩子仍会被链式执行。
 - `pre-commit` 检查暂存路径与内容；`pre-push` 检查待推送 commit 的路径、新增行、最终文件树，并 fail closed 执行 `[checks] pre_push`。
 - 个人标识符词表一行一条（忽略 `#` 注释与空行）；词表文件缺失时默认阻断提交，除非 `block_identifiers = false`。
+- API Key 不允许写入 `.gitwarden.toml`（`api_key` 会作为未知键被拒绝）；请使用环境变量或用户级 Key 文件。
 
-## 边界与非目标（MVP）
+## 可选 AI 审查
+
+AI 审查是第二层：静态检查始终先运行并保持硬门禁地位。只要静态检查（或 `[checks] pre_push` 命令）产生阻断项，GitWarden 直接阻断，不会调用模型。
+
+在 `.gitwarden.toml` 中配置端点：
+
+```toml
+[ai]
+enabled = true
+provider = "openai"                       # 兼容 OpenAI
+base_url = "https://api.example.com/v1"   # 自定义网关 / base URL
+model = "your-model"
+api_key_env = "MY_AI_API_KEY"             # 也可把 Key 写入 ~/.config/gitwarden/ai_key
+mode = "blocking"                         # 或 "advisory"
+fail_closed = true
+```
+
+兼容 Anthropic 的端点示例：
+
+```toml
+[ai]
+enabled = true
+provider = "anthropic"
+base_url = "https://api.anthropic.com"    # 缺少 /v1 时自动补齐
+model = "your-claude-model"
+api_key_env = "ANTHROPIC_API_KEY"
+mode = "blocking"
+```
+
+然后通过配置的环境变量提供 Key（或写入 `~/.config/gitwarden/ai_key` 的第一行非空内容）：
+
+```bash
+export MY_AI_API_KEY="..."                  # 仅在当前 shell 生效，切勿提交
+uv run gitwarden doctor                     # 本地检查配置与 Key，不发起网络请求
+uv run gitwarden status                     # 展示就绪状态，不显示 Key 值
+uv run gitwarden audit --local              # 先静态检查，启用后追加 AI 审查
+```
+
+协议与行为说明：
+
+- **端点格式：** OpenAI 兼容发送 `POST {base_url}/chat/completions`，使用 `Authorization: Bearer <key>`；Anthropic 兼容发送 `POST {base_url}/v1/messages`（`base_url` 已以 `/v1` 结尾时拼 `/messages`），使用 `x-api-key` 与 `anthropic-version: 2023-06-01`。
+- **Key 解析顺序：** `ai.api_key_env` 指定环境变量 → `GITWARDEN_AI_API_KEY` 兜底 → `~/.config/gitwarden/ai_key` 第一行非空内容。Key 不会打印、写日志、写入 finding 或拼入请求正文。
+- **触发时机：** `pre-commit`（暂存区快照）、`pre-push`（最终待推送文件树）、`audit --local`（已跟踪工作树）在静态检查通过后各执行一次 AI 请求；`audit --history` 不调用 AI。
+- **Finding 语义：** AI finding 规则名为 `ai.review`，严重级别为 `error` / `warning` / `info`。`blocking` 模式下 `error` 阻断，`warning`/`info` 仅提示；`advisory` 模式下全部降级为非阻断（消息带 `[advisory]` 前缀）。
+- **失败处理：** 缺少 Key、超时、HTTP 错误或响应非法会产生 `ai.review-failed`；`fail_closed = true`（默认）时阻断，`false` 时降级为 warning。
+- **数据边界：** 发送给所配置端点的文本快照按路径排序、跳过二进制文件、受 `max_input_bytes` 限制并带截断标记；系统提示把仓库内容视为不可信数据以降低提示注入风险。请仅在信任该端点处理仓库内容时启用。
+
+## 边界与非目标
 
 - `--no-verify` 可以跳过本地钩子，GitWarden 无法在本地拦截；服务端保护（GitHub 分支保护、push protection、CI workflow 生成）属于后续阶段。
 - `audit --history` 只报告历史问题，不自动重写历史；如果敏感内容已进入历史，应立即停止推送并在发布前清理历史。
 - GitWarden 不替代 SAST、依赖漏洞扫描或密钥轮换；如果真实密钥已被提交，请立即轮换。
+- AI 审查可能漏报或误报，不会修改代码、自动修复、调用工具，也不保证兼容厂商私有扩展；静态检查、测试门禁与人工复核仍不可替代。
+- 当前 v0.2.0 覆盖本地 P0 门禁与可选 AI 审查。
 
 ## 开发
 
@@ -112,8 +175,9 @@ uv run gitwarden --help
 
 项目文档：
 
-- [需求文档（MVP）](docs/requirements.md)
+- [需求文档](docs/requirements.md)
 - [开发流程与协作规范](docs/development-process.md)
+- [ADR 0001：可选 AI 审查](docs/adr/0001-optional-ai-review.md)
 
 ## 许可证
 

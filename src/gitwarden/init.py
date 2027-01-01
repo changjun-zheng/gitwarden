@@ -7,7 +7,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from gitwarden import git, hooks, locations
-from gitwarden.config import CONFIG_FILENAME, DEFAULT_IDENTIFIERS_FILE, load_config
+from gitwarden.config import (
+    CONFIG_FILENAME,
+    DEFAULT_AI_API_KEY_ENV,
+    DEFAULT_AI_MAX_INPUT_BYTES,
+    DEFAULT_AI_TIMEOUT_SECONDS,
+    DEFAULT_IDENTIFIERS_FILE,
+    load_config,
+)
 from gitwarden.paths import normalize_path
 
 EXCLUDED_DIR_NAMES = frozenset({"openspec", ".cursor", ".idea"})
@@ -124,6 +131,19 @@ def render_config(project_name: str, allow: Sequence[str]) -> str:
             "",
             "[checks]",
             "pre_push = []",
+            "",
+            "[ai]",
+            "# Optional second-layer AI review. API keys are never stored here.",
+            "# Set an env var (see api_key_env) or write the key to ~/.config/gitwarden/ai_key.",
+            "enabled = false",
+            'provider = "openai"',
+            'base_url = ""',
+            'model = ""',
+            f'api_key_env = "{DEFAULT_AI_API_KEY_ENV}"',
+            'mode = "blocking"',
+            f"timeout_seconds = {DEFAULT_AI_TIMEOUT_SECONDS}",
+            f"max_input_bytes = {DEFAULT_AI_MAX_INPUT_BYTES}",
+            "fail_closed = true",
             "",
         ]
     )
