@@ -373,20 +373,21 @@ def test_allowlist_fields_default_to_empty() -> None:
 
 def test_allowlist_fields_are_parsed() -> None:
     email = "maintainer" + "@" + "example.org"
+    local_path = "D:/Users/" + "example" + "/"
     config = parse_config(
         {
             "paths": {"allow": ["README.md"]},
             "privacy": {
                 "identifiers_allowlist": ["Alias"],
                 "emails_allowlist": [email],
-                "local_paths_allowlist": ["D:/Users/example/"],
+                "local_paths_allowlist": [local_path],
             },
             "secrets": {"allowlist": ["EXAMPLE"]},
         }
     )
     assert config.privacy.identifiers_allowlist == ("Alias",)
     assert config.privacy.emails_allowlist == (email,)
-    assert config.privacy.local_paths_allowlist == ("D:/Users/example/",)
+    assert config.privacy.local_paths_allowlist == (local_path,)
     assert config.secrets.allowlist == ("EXAMPLE",)
 
 

@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.0] - 2027-01-01
 
 ### Added
 
@@ -21,3 +21,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Hook entry executor (`python -m gitwarden.hook_entry`): pre-commit staged-tree scanning, pre-push range/added-line/final-tree scanning with `[checks] pre_push` fail-closed execution, explicit `GITWARDEN_BYPASS` logging to `.git/gitwarden/bypass.log`, and buffered pre-push stdin so chained original hooks and GitWarden both receive push updates.
 - `gitwarden audit` command: local tree/installation/bypass audit, `--history` full-history scan, human-readable report, and stable `--json` output with severity/rule/location/findings/summary/exit_code contract.
 - `gitwarden status` overview, `gitwarden uninstall` CLI wiring with restored `core.hooksPath` reporting, and enhanced `doctor` launcher validation plus installed-hook checks.
+- Dogfooding `.gitwarden.toml`, CI audit step, bilingual README documentation, and automated acceptance tests for all 15 MVP acceptance criteria (`tests/test_acceptance.py`).

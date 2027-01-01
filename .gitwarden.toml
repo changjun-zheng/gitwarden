@@ -1,0 +1,43 @@
+# GitWarden's own public-boundary policy (dogfooding).
+# Keep this file explicit: every tracked path must be deliberately allowed.
+
+[project]
+name = "gitwarden"
+visibility = "public"
+
+[paths]
+allow = [
+  ".gitattributes",
+  ".github/workflows/ci.yml",
+  ".gitignore",
+  ".gitwarden.toml",
+  "CHANGELOG.md",
+  "LICENSE",
+  "README.md",
+  "README.zh-CN.md",
+  "docs/development-process.md",
+  "docs/requirements.md",
+  "pyproject.toml",
+  "uv.lock",
+  "src/gitwarden/**/*.py",
+  "tests/**/*.py",
+]
+
+[privacy]
+block_identifiers = true
+identifiers_file = "~/.config/gitwarden/identifiers.txt"
+block_emails = true
+block_local_paths = true
+allow_placeholder_users = ["me", "user", "username", "yourname"]
+# Public contact placeholder used by the requirements example.
+emails_allowlist = ["maintainer@example.org"]
+# Historical test fixture path kept in the public requirements example.
+local_paths_allowlist = ["D:/Users/example"]
+
+[secrets]
+builtin = true
+gitleaks = "auto"
+allowlist = []
+
+[checks]
+pre_push = ["ruff check .", "ruff format --check .", "pytest -q"]
