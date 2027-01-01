@@ -7,6 +7,7 @@ from pathlib import Path
 APP_DIR_NAME = "gitwarden"
 LAUNCHER_FILENAME = "launcher"
 HOOKS_DIR_NAME = "hooks"
+STATE_FILENAME = "state.json"
 
 
 def config_dir() -> Path:
@@ -22,6 +23,11 @@ def launcher_path() -> Path:
 def hooks_dir() -> Path:
     """Return the path of the GitWarden-managed hooks directory."""
     return config_dir() / HOOKS_DIR_NAME
+
+
+def state_path() -> Path:
+    """Return the path of the global installation state file."""
+    return config_dir() / STATE_FILENAME
 
 
 def expand(path: str) -> Path:

@@ -7,8 +7,12 @@ import sys
 from collections.abc import Callable, Sequence
 
 from gitwarden import __version__
+from gitwarden.config import ConfigError
 from gitwarden.doctor import format_result, run_doctor
 from gitwarden.exit_codes import EXIT_FAILURE, EXIT_OK, EXIT_USAGE
+from gitwarden.git import GitError, find_repo_root
+from gitwarden.hooks import HookError
+from gitwarden.init import InitError, init_repository
 
 
 def _not_implemented(command: str) -> int:
@@ -24,9 +28,21 @@ def _not_implemented(command: str) -> int:
     return EXIT_USAGE
 
 
-def _cmd_init(_args: argparse.Namespace) -> int:
+def _cmd_init(args: argparse.Namespace) -> int:
     """Handle the ``init`` command."""
-    return _not_implemented("init")
+    try:
+        repo = find_repo_root()
+    except GitError as exc:
+        print(f"gitwarden init: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        result = init_repository(repo, local=args.local, assume_yes=args.yes)
+    except (InitError, ConfigError, HookError, GitError) as exc:
+        print(f"gitwarden init: {exc}", file=sys.stderr)
+        return EXIT_FAILURE
+    for message in result.messages:
+        print(message)
+    return EXIT_OK
 
 
 def _cmd_audit(_args: argparse.Namespace) -> int:
@@ -85,6 +101,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--local",
         action="store_true",
         help="Install repository-level hooks only instead of global hooks",
+    )
+    init_parser.add_argument(
+        "--yes",
+        "-y",
+        action="store_true",
+        help="Accept the generated allowlist without prompting",
     )
 
     audit_parser = subparsers.add_parser(
