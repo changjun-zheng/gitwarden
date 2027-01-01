@@ -1,5 +1,7 @@
 # GitWarden
 
+[![CI](https://github.com/changjun-zheng/gitwarden/actions/workflows/ci.yml/badge.svg)](https://github.com/changjun-zheng/gitwarden/actions/workflows/ci.yml)
+
 **Public-boundary guardrails for open-source repositories and AI coding agents.**
 
 GitWarden turns repository hygiene rules into hard, verifiable gates: path allowlists, personal-identifier and secret scanning, pre-push test checks, and an audit command that verifies both the working tree and the full Git history.
