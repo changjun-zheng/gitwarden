@@ -13,8 +13,17 @@ DEFAULT_IDENTIFIERS_FILE = "~/.config/gitwarden/identifiers.txt"
 DEFAULT_PLACEHOLDER_USERS: tuple[str, ...] = ("me", "user", "username", "yourname")
 GITLEAKS_MODES: tuple[str, ...] = ("auto", "required", "off")
 SUPPORTED_VISIBILITIES: tuple[str, ...] = ("public",)
+AI_PROVIDERS: tuple[str, ...] = ("openai", "anthropic")
+AI_MODES: tuple[str, ...] = ("blocking", "advisory")
+DEFAULT_AI_API_KEY_ENV = "GITWARDEN_AI_API_KEY"
+DEFAULT_AI_TIMEOUT_SECONDS = 60
+DEFAULT_AI_MAX_INPUT_BYTES = 120_000
+DEFAULT_AI_BASE_URLS: dict[str, str] = {
+    "openai": "https://api.openai.com/v1",
+    "anthropic": "https://api.anthropic.com",
+}
 
-_ALLOWED_TOP_LEVEL = frozenset({"project", "paths", "privacy", "secrets", "checks", "github"})
+_ALLOWED_TOP_LEVEL = frozenset({"project", "paths", "privacy", "secrets", "checks", "github", "ai"})
 _PROJECT_KEYS = frozenset({"name", "visibility"})
 _PATHS_KEYS = frozenset({"allow"})
 _PRIVACY_KEYS = frozenset(
@@ -31,6 +40,19 @@ _PRIVACY_KEYS = frozenset(
 )
 _SECRETS_KEYS = frozenset({"builtin", "gitleaks", "allowlist"})
 _CHECKS_KEYS = frozenset({"pre_push"})
+_AI_KEYS = frozenset(
+    {
+        "enabled",
+        "provider",
+        "base_url",
+        "model",
+        "api_key_env",
+        "mode",
+        "timeout_seconds",
+        "max_input_bytes",
+        "fail_closed",
+    }
+)
 
 
 class ConfigError(Exception):
@@ -83,6 +105,25 @@ class ChecksConfig:
 
 
 @dataclass(frozen=True)
+class AIConfig:
+    """Optional AI review settings from the ``[ai]`` table.
+
+    API keys are deliberately not part of this table; they are resolved from
+    an environment variable or the per-user key file at runtime.
+    """
+
+    enabled: bool = False
+    provider: str = "openai"
+    base_url: str = ""
+    model: str = ""
+    api_key_env: str = DEFAULT_AI_API_KEY_ENV
+    mode: str = "blocking"
+    timeout_seconds: int = DEFAULT_AI_TIMEOUT_SECONDS
+    max_input_bytes: int = DEFAULT_AI_MAX_INPUT_BYTES
+    fail_closed: bool = True
+
+
+@dataclass(frozen=True)
 class Config:
     """Validated GitWarden configuration."""
 
@@ -91,6 +132,7 @@ class Config:
     privacy: PrivacyConfig
     secrets: SecretsConfig
     checks: ChecksConfig
+    ai: AIConfig = AIConfig()
 
 
 def _get_table(data: Mapping[str, Any], name: str) -> Mapping[str, Any]:
@@ -164,6 +206,27 @@ def _expect_string(value: Any, key: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ConfigError(f"{key} must be a non-empty string")
     return value.strip()
+
+
+def _expect_int(value: Any, key: str, *, minimum: int) -> int:
+    """Validate an integer option.
+
+    Args:
+        value: Raw value.
+        key: Option name used in error messages.
+        minimum: Smallest accepted value.
+
+    Returns:
+        The validated integer.
+
+    Raises:
+        ConfigError: If the value is not an integer or is below the minimum.
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ConfigError(f"{key} must be an integer")
+    if value < minimum:
+        raise ConfigError(f"{key} must be >= {minimum}")
+    return value
 
 
 def _expect_string_list(value: Any, key: str, *, allow_empty: bool) -> tuple[str, ...]:
@@ -281,6 +344,42 @@ def parse_config(data: Mapping[str, Any]) -> Config:
     # The [github] table is reserved for the P1 server-side protection milestone.
     _get_table(data, "github")
 
+    ai_data = _get_table(data, "ai")
+    _reject_unknown_keys(ai_data, _AI_KEYS, "ai")
+    ai_enabled = _expect_bool(ai_data.get("enabled", False), "ai.enabled")
+    ai_provider = ai_data.get("provider", "openai")
+    if not isinstance(ai_provider, str) or ai_provider not in AI_PROVIDERS:
+        raise ConfigError("ai.provider must be one of: openai, anthropic")
+    raw_base_url = ai_data.get("base_url", "")
+    if not isinstance(raw_base_url, str):
+        raise ConfigError("ai.base_url must be a string")
+    ai_base_url = raw_base_url.strip()
+    if ai_base_url and not ai_base_url.startswith(("http://", "https://")):
+        raise ConfigError("ai.base_url must start with http:// or https://")
+    raw_model = ai_data.get("model", "")
+    if not isinstance(raw_model, str):
+        raise ConfigError("ai.model must be a string")
+    ai_model = raw_model.strip()
+    if ai_enabled and not ai_model:
+        raise ConfigError("ai.model is required when ai.enabled = true")
+    ai_api_key_env = _expect_string(
+        ai_data.get("api_key_env", DEFAULT_AI_API_KEY_ENV), "ai.api_key_env"
+    )
+    ai_mode = ai_data.get("mode", "blocking")
+    if not isinstance(ai_mode, str) or ai_mode not in AI_MODES:
+        raise ConfigError("ai.mode must be one of: blocking, advisory")
+    ai_timeout = _expect_int(
+        ai_data.get("timeout_seconds", DEFAULT_AI_TIMEOUT_SECONDS),
+        "ai.timeout_seconds",
+        minimum=1,
+    )
+    ai_max_input = _expect_int(
+        ai_data.get("max_input_bytes", DEFAULT_AI_MAX_INPUT_BYTES),
+        "ai.max_input_bytes",
+        minimum=1,
+    )
+    ai_fail_closed = _expect_bool(ai_data.get("fail_closed", True), "ai.fail_closed")
+
     return Config(
         project=ProjectConfig(name=name.strip(), visibility=visibility),
         paths=PathsConfig(allow=allow),
@@ -296,6 +395,17 @@ def parse_config(data: Mapping[str, Any]) -> Config:
         ),
         secrets=SecretsConfig(builtin=builtin, gitleaks=gitleaks, allowlist=secrets_allowlist),
         checks=ChecksConfig(pre_push=pre_push),
+        ai=AIConfig(
+            enabled=ai_enabled,
+            provider=ai_provider,
+            base_url=ai_base_url,
+            model=ai_model,
+            api_key_env=ai_api_key_env,
+            mode=ai_mode,
+            timeout_seconds=ai_timeout,
+            max_input_bytes=ai_max_input,
+            fail_closed=ai_fail_closed,
+        ),
     )
 
 

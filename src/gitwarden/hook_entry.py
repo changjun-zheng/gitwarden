@@ -17,10 +17,13 @@ def _fail(message: str) -> int:
 
 def _print_findings(hook: str, findings: Sequence[Finding]) -> None:
     blocking = [item for item in findings if item.blocking]
-    if not blocking:
-        return
-    print(f"GitWarden {hook}: blocked with {len(blocking)} finding(s):", file=sys.stderr)
-    for finding in blocking:
+    advisory = [item for item in findings if not item.blocking]
+    if blocking:
+        print(f"GitWarden {hook}: blocked with {len(blocking)} finding(s):", file=sys.stderr)
+    if advisory:
+        label = "advisory finding(s)" if not blocking else "non-blocking finding(s)"
+        print(f"GitWarden {hook}: {len(advisory)} {label}:", file=sys.stderr)
+    for finding in blocking + advisory:
         print(f"  {format_finding(finding)}", file=sys.stderr)
 
 

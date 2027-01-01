@@ -6,7 +6,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from gitwarden import bypass, hooks, privacy
+from gitwarden import ai, bypass, hooks, locations, privacy
 from gitwarden.config import CONFIG_FILENAME, Config, ConfigError, load_config
 from gitwarden.locations import expand
 
@@ -22,6 +22,7 @@ class StatusReport:
     install: hooks.InstallStatus
     identifiers_summary: str
     gitleaks_summary: str
+    ai_summary: str
     bypass_count: int
     latest_bypass: dict[str, object] | None
 
@@ -55,6 +56,25 @@ def _gitleaks_summary(config: Config | None) -> str:
     return f"available: {executable} (mode: {mode})"
 
 
+def _ai_summary(config: Config | None) -> str:
+    if config is None:
+        return "unknown (configuration unavailable)"
+    if not config.ai.enabled:
+        return "disabled (configure [ai] in .gitwarden.toml to enable)"
+    try:
+        settings = ai.resolve_settings(config.ai, require_key=False)
+    except ai.AIError as exc:
+        return f"misconfigured ({exc})"
+    if settings.api_key:
+        key_state = f"key present via {settings.key_source}"
+    else:
+        key_state = f"key missing (set {config.ai.api_key_env} or save {locations.ai_key_path()})"
+    return (
+        f"enabled ({settings.provider}, model={settings.model}, "
+        f"base_url={settings.base_url}, mode={settings.mode}, {key_state})"
+    )
+
+
 def build_status(repo: Path) -> StatusReport:
     """Collect configuration, installation, tool, and bypass status for a repo."""
     config_path = repo / CONFIG_FILENAME
@@ -79,6 +99,7 @@ def build_status(repo: Path) -> StatusReport:
         install=install,
         identifiers_summary=_identifiers_summary(config),
         gitleaks_summary=_gitleaks_summary(config),
+        ai_summary=_ai_summary(config),
         bypass_count=len(bypass_entries),
         latest_bypass=latest,
     )
@@ -124,6 +145,7 @@ def format_status(report: StatusReport) -> str:
         f"Launcher: {launcher_line}",
         f"Identifiers: {report.identifiers_summary}",
         f"gitleaks: {report.gitleaks_summary}",
+        f"AI review: {report.ai_summary}",
         f"Bypass records: {bypass_line}",
     ]
     return "\n".join(lines)

@@ -8,6 +8,7 @@ APP_DIR_NAME = "gitwarden"
 LAUNCHER_FILENAME = "launcher"
 HOOKS_DIR_NAME = "hooks"
 STATE_FILENAME = "state.json"
+AI_KEY_FILENAME = "ai_key"
 
 
 def config_dir() -> Path:
@@ -28,6 +29,11 @@ def hooks_dir() -> Path:
 def state_path() -> Path:
     """Return the path of the global installation state file."""
     return config_dir() / STATE_FILENAME
+
+
+def ai_key_path() -> Path:
+    """Return the path of the optional per-user AI API key file."""
+    return config_dir() / AI_KEY_FILENAME
 
 
 def expand(path: str) -> Path:

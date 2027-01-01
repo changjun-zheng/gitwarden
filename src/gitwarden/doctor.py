@@ -8,8 +8,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from gitwarden import ai, hooks, locations
 from gitwarden import config as config_module
-from gitwarden import hooks, locations
 
 STATUS_OK = "OK"
 STATUS_WARN = "WARN"
@@ -205,6 +205,43 @@ def check_hooks(repo_root: Path) -> CheckResult:
     )
 
 
+def check_ai(config: config_module.Config) -> CheckResult:
+    """Check optional AI review settings and API key availability.
+
+    The check is local only; it does not make a network request or spend tokens.
+
+    Args:
+        config: Validated repository configuration.
+
+    Returns:
+        A diagnostic result describing whether AI review is ready to run.
+    """
+    if not config.ai.enabled:
+        return CheckResult(
+            "ai",
+            STATUS_INFO,
+            "AI review disabled (configure [ai] in .gitwarden.toml to enable)",
+        )
+    try:
+        settings = ai.resolve_settings(config.ai, require_key=False)
+    except ai.AIError as exc:
+        return CheckResult("ai", STATUS_FAIL, f"invalid AI review settings: {exc}")
+    if not settings.api_key:
+        status = STATUS_FAIL if config.ai.fail_closed else STATUS_WARN
+        return CheckResult(
+            "ai",
+            status,
+            f"enabled ({settings.provider}, model={settings.model}) but no API key found — "
+            f"set {config.ai.api_key_env} or write the key to {locations.ai_key_path()}",
+        )
+    return CheckResult(
+        "ai",
+        STATUS_OK,
+        f"enabled ({settings.provider}, model={settings.model}, base_url={settings.base_url}, "
+        f"mode={settings.mode}, key via {settings.key_source})",
+    )
+
+
 def run_doctor(cwd: Path | None = None) -> list[CheckResult]:
     """Run all environment and installation checks.
 
@@ -243,6 +280,7 @@ def run_doctor(cwd: Path | None = None) -> list[CheckResult]:
 
     results.append(CheckResult("config", STATUS_OK, f"valid: {config_path}"))
     results.append(check_identifiers(config))
+    results.append(check_ai(config))
     results.append(check_launcher())
     results.append(check_hooks(repo_root))
     results.append(check_gitleaks(required=config.secrets.gitleaks == "required"))

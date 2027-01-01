@@ -15,6 +15,7 @@ allow = [
   "LICENSE",
   "README.md",
   "README.zh-CN.md",
+  "docs/adr/*.md",
   "docs/development-process.md",
   "docs/requirements.md",
   "pyproject.toml",
@@ -40,4 +41,16 @@ gitleaks = "auto"
 allowlist = []
 
 [checks]
-pre_push = ["ruff check .", "ruff format --check .", "pytest -q"]
+pre_push = ["uv run ruff check .", "uv run ruff format --check .", "uv run pytest -q"]
+
+[ai]
+# Dogfooding keeps AI review off by default; enable locally with your own endpoint.
+enabled = false
+provider = "openai"
+base_url = ""
+model = ""
+api_key_env = "GITWARDEN_AI_API_KEY"
+mode = "blocking"
+timeout_seconds = 60
+max_input_bytes = 120000
+fail_closed = true

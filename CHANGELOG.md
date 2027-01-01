@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2027-01-02
+
+### Added
+
+- Optional second-layer AI public-boundary review (`[ai]` table in `.gitwarden.toml`) supporting custom OpenAI-compatible (`/chat/completions`) and Anthropic-compatible (`/v1/messages`) endpoints, custom base URLs, models, and API key sources.
+- AI review runs automatically after static checks pass in `pre-commit`, `pre-push`, and `audit --local`; static failures block first and skip any model request.
+- Configurable `blocking` / `advisory` modes, bounded input payloads (`max_input_bytes`), request timeout, validated JSON findings (`ai.review`, max 20), and fail-closed errors (`ai.review-failed`, configurable with `fail_closed`).
+- Runtime API key resolution via the configured environment variable (default `GITWARDEN_AI_API_KEY`) or `~/.config/gitwarden/ai_key`; inline keys are rejected in configuration and never printed or sent in request bodies.
+- `gitwarden status` and `gitwarden doctor` now report AI review readiness without revealing key values or making network calls.
+- `gitwarden init` generates a disabled `[ai]` section in new configurations.
+- Documentation and tests: requirements §4.13, ADR `docs/adr/0001-optional-ai-review.md`, bilingual README AI setup examples, and mocked-HTTP test coverage.
+
 ## [0.1.0] - 2027-01-01
 
 ### Added
