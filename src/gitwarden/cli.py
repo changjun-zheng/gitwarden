@@ -3,15 +3,65 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Sequence
+import sys
+from collections.abc import Callable, Sequence
 
 from gitwarden import __version__
 
 EXIT_OK = 0
+EXIT_FAILURE = 1
+EXIT_USAGE = 2
+
+
+def _not_implemented(command: str) -> int:
+    """Report that a command is not implemented yet.
+
+    Args:
+        command: Name of the command that was invoked.
+
+    Returns:
+        The usage exit code.
+    """
+    print(f"gitwarden: '{command}' is not implemented yet", file=sys.stderr)
+    return EXIT_USAGE
+
+
+def _cmd_init(_args: argparse.Namespace) -> int:
+    """Handle the ``init`` command."""
+    return _not_implemented("init")
+
+
+def _cmd_audit(_args: argparse.Namespace) -> int:
+    """Handle the ``audit`` command."""
+    return _not_implemented("audit")
+
+
+def _cmd_status(_args: argparse.Namespace) -> int:
+    """Handle the ``status`` command."""
+    return _not_implemented("status")
+
+
+def _cmd_doctor(_args: argparse.Namespace) -> int:
+    """Handle the ``doctor`` command."""
+    return _not_implemented("doctor")
+
+
+def _cmd_uninstall(_args: argparse.Namespace) -> int:
+    """Handle the ``uninstall`` command."""
+    return _not_implemented("uninstall")
+
+
+_HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
+    "init": _cmd_init,
+    "audit": _cmd_audit,
+    "status": _cmd_status,
+    "doctor": _cmd_doctor,
+    "uninstall": _cmd_uninstall,
+}
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Build the top-level argument parser.
+    """Build the top-level argument parser with all subcommands.
 
     Returns:
         The configured argument parser.
@@ -23,6 +73,55 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    subparsers = parser.add_subparsers(dest="command", metavar="<command>")
+
+    init_parser = subparsers.add_parser(
+        "init",
+        help="Initialize GitWarden in the current repository",
+        description="Generate configuration, install hooks, and create local templates.",
+    )
+    init_parser.add_argument(
+        "--local",
+        action="store_true",
+        help="Install repository-level hooks only instead of global hooks",
+    )
+
+    audit_parser = subparsers.add_parser(
+        "audit",
+        help="Audit the current repository",
+        description="Check the tracked tree, local hooks, and repository history.",
+    )
+    audit_parser.add_argument(
+        "--local",
+        action="store_true",
+        help="Audit the tracked tree and local hook installation",
+    )
+    audit_parser.add_argument(
+        "--history",
+        action="store_true",
+        help="Scan every commit in the repository history",
+    )
+    audit_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON output",
+    )
+
+    subparsers.add_parser(
+        "status",
+        help="Show the current protection status",
+        description="Show configuration, hook installation, and recent bypass records.",
+    )
+    subparsers.add_parser(
+        "doctor",
+        help="Check dependencies and installation integrity",
+        description="Verify Python, git, configuration, identifiers, launcher, and shell setup.",
+    )
+    subparsers.add_parser(
+        "uninstall",
+        help="Remove GitWarden hooks and restore hook configuration",
+        description="Remove installed hooks and launcher, restoring the previous hooks path.",
+    )
     return parser
 
 
@@ -33,9 +132,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         argv: Optional argument list; defaults to ``sys.argv[1:]``.
 
     Returns:
-        Process exit code.
+        Process exit code: 0 on success, 1 on findings or failed checks,
+        2 on usage or environment errors.
     """
     parser = build_parser()
-    parser.parse_args(argv)
-    parser.print_help()
-    return EXIT_OK
+    args = parser.parse_args(argv)
+    if args.command is None:
+        parser.print_help()
+        return EXIT_OK
+    handler = _HANDLERS[args.command]
+    return handler(args)
