@@ -13,3 +13,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CLI subcommand skeleton (`init`, `audit`, `status`, `doctor`, `uninstall`) with flag parsing and exit code conventions.
 - Configuration loader and strict schema validation for `.gitwarden.toml`.
 - Environment diagnostics via `gitwarden doctor` (Python, git, POSIX shell, config, identifiers file, launcher, optional gitleaks).
+- GitHub Actions CI workflow (`lint` + cross-platform `test` matrix for Python 3.11–3.13).
