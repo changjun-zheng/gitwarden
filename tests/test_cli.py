@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from gitwarden.cli import EXIT_OK, EXIT_USAGE, build_parser, main
+from gitwarden.cli import EXIT_FAILURE, EXIT_OK, EXIT_USAGE, build_parser, main
+from gitwarden.doctor import STATUS_FAIL, STATUS_OK, CheckResult
 
 
 def test_no_command_prints_help(capsys: pytest.CaptureFixture[str]) -> None:
@@ -53,10 +54,37 @@ def test_unknown_command_exits_with_usage_error() -> None:
     assert excinfo.value.code == 2
 
 
-@pytest.mark.parametrize("command", ["init", "audit", "status", "doctor", "uninstall"])
+@pytest.mark.parametrize("command", ["init", "audit", "status", "uninstall"])
 def test_unimplemented_commands_return_usage_exit(
     command: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert main([command]) == EXIT_USAGE
     captured = capsys.readouterr()
     assert "not implemented yet" in captured.err
+
+
+def test_doctor_command_prints_results_and_returns_ok(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(
+        "gitwarden.cli.run_doctor",
+        lambda: [CheckResult("python", STATUS_OK, "Python 3.13.0")],
+    )
+    assert main(["doctor"]) == EXIT_OK
+    assert "[OK] python: Python 3.13.0" in capsys.readouterr().out
+
+
+def test_doctor_command_returns_failure_on_blocking_check(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(
+        "gitwarden.cli.run_doctor",
+        lambda: [
+            CheckResult("python", STATUS_OK, "Python 3.13.0"),
+            CheckResult("launcher", STATUS_FAIL, "launcher missing"),
+        ],
+    )
+    assert main(["doctor"]) == EXIT_FAILURE
+    out = capsys.readouterr().out
+    assert "[OK] python: Python 3.13.0" in out
+    assert "[FAIL] launcher: launcher missing" in out

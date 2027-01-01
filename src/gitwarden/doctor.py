@@ -1,0 +1,223 @@
+"""Environment and installation diagnostics for ``gitwarden doctor``."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from gitwarden import config as config_module
+from gitwarden import locations
+
+STATUS_OK = "OK"
+STATUS_WARN = "WARN"
+STATUS_FAIL = "FAIL"
+STATUS_INFO = "INFO"
+
+MIN_PYTHON = (3, 11)
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    """Outcome of a single diagnostic check."""
+
+    name: str
+    status: str
+    detail: str
+
+    @property
+    def failed(self) -> bool:
+        """Whether this result blocks GitWarden from running."""
+        return self.status == STATUS_FAIL
+
+
+def format_result(result: CheckResult) -> str:
+    """Format a diagnostic result for terminal output."""
+    return f"[{result.status}] {result.name}: {result.detail}"
+
+
+def _run_command(
+    args: list[str], cwd: Path | None = None
+) -> subprocess.CompletedProcess[str] | None:
+    """Run a subprocess, returning ``None`` when it cannot be started."""
+    try:
+        return subprocess.run(
+            args,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+    except OSError:
+        return None
+
+
+def find_repo_root(cwd: Path | None = None) -> Path | None:
+    """Return the current Git repository root, or ``None`` outside a repository."""
+    result = _run_command(["git", "rev-parse", "--show-toplevel"], cwd=cwd)
+    if result is None or result.returncode != 0:
+        return None
+    path_text = result.stdout.strip()
+    return Path(path_text) if path_text else None
+
+
+def check_python() -> CheckResult:
+    """Check that the running Python interpreter meets the minimum version."""
+    version = ".".join(str(part) for part in sys.version_info[:3])
+    if sys.version_info[:2] >= MIN_PYTHON:
+        return CheckResult("python", STATUS_OK, f"Python {version}")
+    required = ".".join(str(part) for part in MIN_PYTHON)
+    return CheckResult("python", STATUS_FAIL, f"Python {version} found; {required}+ is required")
+
+
+def check_git() -> CheckResult:
+    """Check that ``git`` is available on ``PATH`` and runnable."""
+    git_path = shutil.which("git")
+    if git_path is None:
+        return CheckResult("git", STATUS_FAIL, "git not found on PATH")
+    result = _run_command([git_path, "--version"])
+    if result is None or result.returncode != 0:
+        return CheckResult("git", STATUS_FAIL, f"failed to run {git_path}")
+    return CheckResult("git", STATUS_OK, result.stdout.strip())
+
+
+def find_posix_shell() -> str | None:
+    """Locate a POSIX shell used to execute Git hook scripts.
+
+    Returns:
+        The path to ``sh`` (or ``sh.exe`` from Git for Windows), or ``None``.
+    """
+    found = shutil.which("sh")
+    if found:
+        return found
+    if sys.platform != "win32":
+        return None
+    git_path = shutil.which("git")
+    if git_path is None:
+        return None
+    git_exe = Path(git_path).resolve()
+    root_candidates = [git_exe.parent.parent, git_exe.parent.parent.parent]
+    relatives = (Path("bin") / "sh.exe", Path("usr") / "bin" / "sh.exe")
+    for root in root_candidates:
+        for relative in relatives:
+            candidate = root / relative
+            if candidate.is_file():
+                return str(candidate)
+    return None
+
+
+def check_shell() -> CheckResult:
+    """Check that a POSIX shell is available for running hook scripts."""
+    shell = find_posix_shell()
+    if shell:
+        return CheckResult("shell", STATUS_OK, f"POSIX shell: {shell}")
+    if sys.platform == "win32":
+        return CheckResult(
+            "shell", STATUS_FAIL, "POSIX shell not found; install Git for Windows (Git Bash)"
+        )
+    return CheckResult("shell", STATUS_FAIL, "POSIX shell (sh) not found on PATH")
+
+
+def check_gitleaks(*, required: bool) -> CheckResult:
+    """Report whether the optional gitleaks scanner is installed.
+
+    Args:
+        required: Whether the repository configuration requires gitleaks.
+    """
+    gitleaks_path = shutil.which("gitleaks")
+    if gitleaks_path:
+        result = _run_command([gitleaks_path, "version"])
+        version = result.stdout.strip() if result is not None and result.returncode == 0 else None
+        detail = f"gitleaks available ({version})" if version else "gitleaks available"
+        return CheckResult("gitleaks", STATUS_OK, detail)
+    if required:
+        return CheckResult(
+            "gitleaks", STATUS_FAIL, "gitleaks is required by config but not found on PATH"
+        )
+    return CheckResult(
+        "gitleaks", STATUS_INFO, "gitleaks not found (optional; built-in patterns still active)"
+    )
+
+
+def check_identifiers(config: config_module.Config) -> CheckResult:
+    """Check the privacy identifiers file referenced by the configuration."""
+    if not config.privacy.block_identifiers:
+        return CheckResult(
+            "identifiers", STATUS_INFO, "disabled by config (privacy.block_identifiers = false)"
+        )
+    path = locations.expand(config.privacy.identifiers_file)
+    if not path.is_file():
+        return CheckResult(
+            "identifiers", STATUS_FAIL, f"identifiers file missing: {path} (run gitwarden init)"
+        )
+    try:
+        content = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        return CheckResult(
+            "identifiers", STATUS_FAIL, f"cannot read identifiers file {path}: {exc}"
+        )
+    entries = [
+        line.strip()
+        for line in content.splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    if not entries:
+        return CheckResult(
+            "identifiers", STATUS_WARN, f"identifiers file has no entries yet: {path}"
+        )
+    return CheckResult("identifiers", STATUS_OK, f"{len(entries)} identifier(s) loaded from {path}")
+
+
+def check_launcher() -> CheckResult:
+    """Check that the global launcher script exists."""
+    path = locations.launcher_path()
+    if path.is_file() and path.stat().st_size > 0:
+        return CheckResult("launcher", STATUS_OK, f"launcher present: {path}")
+    return CheckResult("launcher", STATUS_FAIL, f"launcher missing: {path} (run gitwarden init)")
+
+
+def run_doctor(cwd: Path | None = None) -> list[CheckResult]:
+    """Run all environment and installation checks.
+
+    Args:
+        cwd: Optional working directory for repository discovery.
+
+    Returns:
+        Ordered check results. Any result with ``status == "FAIL"`` is blocking.
+    """
+    results = [check_python(), check_git(), check_shell()]
+    repo_root = find_repo_root(cwd)
+    if repo_root is None:
+        results.append(CheckResult("repository", STATUS_INFO, "not inside a Git repository"))
+        results.append(check_gitleaks(required=False))
+        return results
+
+    results.append(CheckResult("repository", STATUS_OK, str(repo_root)))
+    config_path = repo_root / config_module.CONFIG_FILENAME
+    if not config_path.is_file():
+        results.append(
+            CheckResult(
+                "config",
+                STATUS_INFO,
+                f"{config_module.CONFIG_FILENAME} not found (repository is not initialized)",
+            )
+        )
+        results.append(check_gitleaks(required=False))
+        return results
+
+    try:
+        config = config_module.load_config(config_path)
+    except config_module.ConfigError as exc:
+        results.append(CheckResult("config", STATUS_FAIL, str(exc)))
+        results.append(check_gitleaks(required=False))
+        return results
+
+    results.append(CheckResult("config", STATUS_OK, f"valid: {config_path}"))
+    results.append(check_identifiers(config))
+    results.append(check_launcher())
+    results.append(check_gitleaks(required=config.secrets.gitleaks == "required"))
+    return results

@@ -1,0 +1,29 @@
+"""Well-known filesystem locations used by GitWarden."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+APP_DIR_NAME = "gitwarden"
+LAUNCHER_FILENAME = "launcher"
+HOOKS_DIR_NAME = "hooks"
+
+
+def config_dir() -> Path:
+    """Return the per-user GitWarden configuration directory."""
+    return Path.home() / ".config" / APP_DIR_NAME
+
+
+def launcher_path() -> Path:
+    """Return the path of the global launcher script."""
+    return config_dir() / LAUNCHER_FILENAME
+
+
+def hooks_dir() -> Path:
+    """Return the path of the GitWarden-managed hooks directory."""
+    return config_dir() / HOOKS_DIR_NAME
+
+
+def expand(path: str) -> Path:
+    """Expand a user path from configuration into an absolute path."""
+    return Path(path).expanduser()
