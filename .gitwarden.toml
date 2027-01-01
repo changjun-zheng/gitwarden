@@ -41,7 +41,7 @@ gitleaks = "auto"
 allowlist = []
 
 [checks]
-pre_push = ["ruff check .", "ruff format --check .", "pytest -q"]
+pre_push = ["uv run ruff check .", "uv run ruff format --check .", "uv run pytest -q"]
 
 [ai]
 # Dogfooding keeps AI review off by default; enable locally with your own endpoint.
