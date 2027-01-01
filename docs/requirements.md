@@ -271,11 +271,17 @@ identifiers_file = "~/.config/gitwarden/identifiers.txt"
 block_emails = true
 block_local_paths = true
 allow_placeholder_users = ["me", "user", "username", "yourname"]
+# 可选配置级例外（默认空）：命中值精确匹配即放行
+identifiers_allowlist = []
+emails_allowlist = ["maintainer@example.org"]
+local_paths_allowlist = []
 
 [secrets]
 builtin = true
 # auto: 装了 gitleaks 就追加运行，未装跳过；required: 未装即阻断；off: 不调用
 gitleaks = "auto"
+# 可选：精确匹配的密钥白名单（如文档示例占位串）
+allowlist = []
 
 [checks]
 pre_push = ["ruff check src tests", "pytest -q"]
