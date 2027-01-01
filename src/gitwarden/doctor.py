@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from gitwarden import config as config_module
-from gitwarden import locations
+from gitwarden import hooks, locations
 
 STATUS_OK = "OK"
 STATUS_WARN = "WARN"
@@ -173,11 +173,36 @@ def check_identifiers(config: config_module.Config) -> CheckResult:
 
 
 def check_launcher() -> CheckResult:
-    """Check that the global launcher script exists."""
+    """Check that the global launcher script exists and points at a valid interpreter."""
     path = locations.launcher_path()
-    if path.is_file() and path.stat().st_size > 0:
-        return CheckResult("launcher", STATUS_OK, f"launcher present: {path}")
-    return CheckResult("launcher", STATUS_FAIL, f"launcher missing: {path} (run gitwarden init)")
+    problem = hooks.launcher_problem(path)
+    if problem is not None:
+        return CheckResult("launcher", STATUS_FAIL, problem)
+    python_executable = hooks.parse_launcher_python(path)
+    return CheckResult("launcher", STATUS_OK, f"launcher valid: {path} -> {python_executable}")
+
+
+def check_hooks(repo_root: Path) -> CheckResult:
+    """Check that GitWarden hooks are installed and present for the repository."""
+    install = hooks.inspect_install(repo_root)
+    if install.mode == "none" or install.hooks_dir is None:
+        return CheckResult(
+            "hooks",
+            STATUS_FAIL,
+            "GitWarden hooks are not installed for this repository (run gitwarden init)",
+        )
+    if install.missing_hooks:
+        return CheckResult(
+            "hooks",
+            STATUS_FAIL,
+            f"{install.mode} hook file(s) missing: {', '.join(install.missing_hooks)} "
+            "(run gitwarden init)",
+        )
+    return CheckResult(
+        "hooks",
+        STATUS_OK,
+        f"{install.mode} hooks installed: {', '.join(install.present_hooks)}",
+    )
 
 
 def run_doctor(cwd: Path | None = None) -> list[CheckResult]:
@@ -219,5 +244,6 @@ def run_doctor(cwd: Path | None = None) -> list[CheckResult]:
     results.append(CheckResult("config", STATUS_OK, f"valid: {config_path}"))
     results.append(check_identifiers(config))
     results.append(check_launcher())
+    results.append(check_hooks(repo_root))
     results.append(check_gitleaks(required=config.secrets.gitleaks == "required"))
     return results

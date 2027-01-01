@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from gitwarden import doctor
+from gitwarden import doctor, hooks
 from gitwarden.config import parse_config
 from gitwarden.doctor import (
     STATUS_FAIL,
@@ -18,6 +18,7 @@ from gitwarden.doctor import (
     CheckResult,
     check_git,
     check_gitleaks,
+    check_hooks,
     check_identifiers,
     check_launcher,
     check_python,
@@ -70,7 +71,8 @@ def _write_project_files(
     base = isolated_home / ".config" / "gitwarden"
     base.mkdir(parents=True, exist_ok=True)
     (base / "identifiers.txt").write_text("Alice Secretname\n", encoding="utf-8")
-    (base / "launcher").write_text("#!/bin/sh\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    hooks.install_hooks(repo, local=True, python_executable=sys.executable)
     return repo
 
 
@@ -253,9 +255,51 @@ def test_check_launcher_missing_fails(isolated_home: Path) -> None:
 def test_check_launcher_present_ok(isolated_home: Path) -> None:
     launcher = isolated_home / ".config" / "gitwarden" / "launcher"
     launcher.parent.mkdir(parents=True)
-    launcher.write_text("#!/bin/sh\n", encoding="utf-8")
+    launcher.write_text(hooks.render_launcher(sys.executable), encoding="utf-8")
     result = check_launcher()
     assert result.status == STATUS_OK
+
+
+def test_check_launcher_invalid_content_fails(isolated_home: Path) -> None:
+    launcher = isolated_home / ".config" / "gitwarden" / "launcher"
+    launcher.parent.mkdir(parents=True)
+    launcher.write_text("#!/bin/sh\n", encoding="utf-8")
+    result = check_launcher()
+    assert result.status == STATUS_FAIL
+    assert "invalid" in result.detail
+
+
+def test_check_launcher_missing_interpreter_fails(isolated_home: Path) -> None:
+    launcher = isolated_home / ".config" / "gitwarden" / "launcher"
+    launcher.parent.mkdir(parents=True)
+    launcher.write_text(hooks.render_launcher("/nonexistent/python-gitwarden"), encoding="utf-8")
+    result = check_launcher()
+    assert result.status == STATUS_FAIL
+    assert "interpreter not found" in result.detail
+
+
+def test_check_hooks_missing_fails(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    result = check_hooks(repo)
+    assert result.status == STATUS_FAIL
+    assert "not installed" in result.detail
+
+
+def test_check_hooks_missing_file_fails(isolated_home: Path, tmp_path: Path) -> None:
+    repo = _write_project_files(isolated_home)
+    (repo / ".git" / "hooks" / "pre-commit").unlink()
+    result = check_hooks(repo)
+    assert result.status == STATUS_FAIL
+    assert "pre-commit" in result.detail
+
+
+def test_check_hooks_installed_ok(isolated_home: Path) -> None:
+    repo = _write_project_files(isolated_home)
+    result = check_hooks(repo)
+    assert result.status == STATUS_OK
+    assert "local hooks installed" in result.detail
 
 
 def test_find_repo_root_parses_git_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
