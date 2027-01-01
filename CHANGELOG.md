@@ -16,3 +16,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - GitHub Actions CI workflow (`lint` + cross-platform `test` matrix for Python 3.11–3.13).
 - Scanning core modules: path allowlist matching, privacy scanners (identifiers, emails, local paths), built-in secret patterns, and optional gitleaks adapter (`auto`/`required`/`off`).
 - Config-level allowlist fields: `privacy.identifiers_allowlist`, `privacy.emails_allowlist`, `privacy.local_paths_allowlist`, `secrets.allowlist`.
+- Git data access layer (`git.py`) for index/tree blobs, commit diffs, added lines, pre-push ranges, and full history.
