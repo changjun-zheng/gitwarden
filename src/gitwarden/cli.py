@@ -7,10 +7,8 @@ import sys
 from collections.abc import Callable, Sequence
 
 from gitwarden import __version__
-
-EXIT_OK = 0
-EXIT_FAILURE = 1
-EXIT_USAGE = 2
+from gitwarden.doctor import format_result, run_doctor
+from gitwarden.exit_codes import EXIT_FAILURE, EXIT_OK, EXIT_USAGE
 
 
 def _not_implemented(command: str) -> int:
@@ -43,7 +41,10 @@ def _cmd_status(_args: argparse.Namespace) -> int:
 
 def _cmd_doctor(_args: argparse.Namespace) -> int:
     """Handle the ``doctor`` command."""
-    return _not_implemented("doctor")
+    results = run_doctor()
+    for result in results:
+        print(format_result(result))
+    return EXIT_FAILURE if any(result.failed for result in results) else EXIT_OK
 
 
 def _cmd_uninstall(_args: argparse.Namespace) -> int:
