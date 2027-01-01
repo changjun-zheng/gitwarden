@@ -11,3 +11,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Initial project skeleton: package layout, CLI entry point, tests, MIT license, and documentation baseline.
 - CLI subcommand skeleton (`init`, `audit`, `status`, `doctor`, `uninstall`) with flag parsing and exit code conventions.
+- Configuration loader and strict schema validation for `.gitwarden.toml`.
