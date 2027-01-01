@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections.abc import Callable, Sequence
 
 from gitwarden import __version__
+from gitwarden.audit import format_report, run_audit
 from gitwarden.config import ConfigError
 from gitwarden.doctor import format_result, run_doctor
 from gitwarden.exit_codes import EXIT_FAILURE, EXIT_OK, EXIT_USAGE
@@ -45,9 +47,25 @@ def _cmd_init(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def _cmd_audit(_args: argparse.Namespace) -> int:
+def _cmd_audit(args: argparse.Namespace) -> int:
     """Handle the ``audit`` command."""
-    return _not_implemented("audit")
+    try:
+        repo = find_repo_root()
+    except GitError as exc:
+        print(f"gitwarden audit: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    local = args.local or not args.history
+    history = args.history
+    try:
+        report = run_audit(repo, local=local, history=history)
+    except GitError as exc:
+        print(f"gitwarden audit: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    if args.json:
+        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(format_report(report))
+    return report.exit_code
 
 
 def _cmd_status(_args: argparse.Namespace) -> int:
