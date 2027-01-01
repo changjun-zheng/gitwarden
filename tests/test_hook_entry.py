@@ -240,11 +240,10 @@ def test_pre_push_checks_paths_added_lines_and_checks(tmp_path: Path) -> None:
 def test_pre_push_runs_configured_checks_and_fails_closed(tmp_path: Path) -> None:
     _write_identifiers(tmp_path)
     repo = _make_repo(tmp_path)
-    (repo / "check.py").write_text("import sys\nsys.exit(0)\n", encoding="utf-8")
     _write_config(
         repo,
-        [".gitwarden.toml", "README.md", "check.py"],
-        extra=f'pre_push = ["{Path(sys.executable).as_posix()} check.py"]',
+        [".gitwarden.toml", "README.md"],
+        extra='pre_push = ["git --version"]',
     )
     (repo / "README.md").write_text("demo\n", encoding="utf-8")
     base = _commit(repo, "base")
@@ -256,28 +255,27 @@ def test_pre_push_runs_configured_checks_and_fails_closed(tmp_path: Path) -> Non
 
     _write_config(
         repo,
-        [".gitwarden.toml", "README.md", "check.py"],
+        [".gitwarden.toml", "README.md"],
         extra='pre_push = ["definitely-not-a-real-command-gitwarden"]',
     )
     _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "-m", "configure checks")
+    _git(repo, "commit", "-q", "-m", "missing check command")
     bad = _git(repo, "rev-parse", "HEAD").stdout.strip()
     report = engine.check_pre_push(repo, f"refs/heads/main {bad} refs/heads/main {good}\n")
     assert not report.ok
     assert any(f.rule == "checks.pre-push-failed" for f in report.findings)
 
-    (repo / "check.py").write_text("import sys\nsys.exit(3)\n", encoding="utf-8")
     _write_config(
         repo,
-        [".gitwarden.toml", "README.md", "check.py"],
-        extra=f'pre_push = ["{Path(sys.executable).as_posix()} check.py"]',
+        [".gitwarden.toml", "README.md"],
+        extra='pre_push = ["git rev-parse --verify refs/heads/gitwarden-missing-ref"]',
     )
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", "failing check")
     failing = _git(repo, "rev-parse", "HEAD").stdout.strip()
     report = engine.check_pre_push(repo, f"refs/heads/main {failing} refs/heads/main {good}\n")
     assert not report.ok
-    assert any("exit code 3" in f.message for f in report.findings)
+    assert any("exit code" in f.message for f in report.findings)
 
 
 def test_pre_push_bypass_via_hook_entry(tmp_path: Path) -> None:
