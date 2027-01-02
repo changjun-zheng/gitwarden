@@ -367,6 +367,22 @@ def added_lines(repo: Path, commit: str) -> list[AddedLine]:
     return _parse_added_lines(_decode(completed.stdout))
 
 
+def staged_added_lines(repo: Path) -> list[AddedLine]:
+    """Return added lines in the staged diff (used by non-strict pre-commit checks)."""
+    args = [
+        "diff",
+        "--cached",
+        "-U0",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-renames",
+    ]
+    completed = _run_git_bytes(repo, args)
+    if completed.returncode != 0:
+        raise _failure(completed, args)
+    return _parse_added_lines(_decode(completed.stdout))
+
+
 def _parse_added_lines(diff_text: str) -> list[AddedLine]:
     lines: list[AddedLine] = []
     current_path: str | None = None

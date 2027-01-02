@@ -294,7 +294,17 @@ LICENSE
 | M3-3 | 状态与诊断 | `status` / `doctor` 展示模板、提示词文件与项目要求是否配置（不输出提示词内容或 Key）；`doctor` 本地校验 prompt 文件 | M3-1 |
 | M3-4 | 测试与文档 | 单测/验收用例 21–23、mock HTTP 覆盖模板/自定义提示词/错误路径；requirements §4.14、ADR 0002、双语 README、CHANGELOG | M3-2, M3-3 |
 
-**建议开发顺序**：`M0-1 → M0-2 / M0-3 → M0-4 / M0-5 → M1-1 与 M1-2 / M1-3 可并行 → M1-4 → M1-5 → M1-6 → M1-7 → M1-8 → M1-9 → M1-10 → M2-1 → M2-2 → M2-3 → M2-4 → M2-5 → M3-1 → M3-2 → M3-3 → M3-4`。
+**M4 策略等级、用户级默认策略与仓库发现（2027-01-02 新增）**：
+
+| 编号 | 工作项 | 交付物 / 完成标准 | 依赖 |
+|---|---|---|---|
+| M4-1 | 等级配置与策略解析 | `[guard] level` 校验、`policy.py` 读取 `policy.toml` / `overrides.toml`、优先级解析、`apply_level` 降级语义、损坏配置 fail closed | M0-3 |
+| M4-2 | 钩子与审计接入 | pre-commit / pre-push 按等级走完整扫描或变更新增行；非严格跳过路径白名单、gitleaks、pre-push 命令；`audit`/`status`/`doctor` 展示并按等级处理；`off` 覆盖可绕过损坏仓库配置 | M4-1, M1-7, M1-8 |
+| M4-3 | `gitwarden level` 与留痕 | 查看当前等级/来源/最近变更；设置本机覆盖（强制 `--reason`、原子写 `overrides.toml`、追加 `levels.log` JSONL）；`strict` 校验仓库配置 | M4-1 |
+| M4-4 | `gitwarden discover` 仓库发现 | 只读扫描目录树、默认主目录、深度限制、跳过重型目录/符号链接、检测本地 `core.hooksPath` 覆盖；人类可读与 `--json` 输出 | M4-1 |
+| M4-5 | 测试与文档 | 单测与验收用例 24–27 覆盖等级语义、优先级、发现、留痕与 fail closed；requirements §4.15–4.18、ADR 0003、双语 README、CHANGELOG | M4-2~M4-4 |
+
+**建议开发顺序**：`M0-1 → M0-2 / M0-3 → M0-4 / M0-5 → M1-1 与 M1-2 / M1-3 可并行 → M1-4 → M1-5 → M1-6 → M1-7 → M1-8 → M1-9 → M1-10 → M2-1 → M2-2 → M2-3 → M2-4 → M2-5 → M3-1 → M3-2 → M3-3 → M3-4 → M4-1 → M4-2 / M4-3 / M4-4 → M4-5`。
 
 **里程碑出口标准**：
 
@@ -302,13 +312,14 @@ LICENSE
 - **M1 出口**：`docs/requirements.md` 第 6 节 15 条验收用例全部通过（尽量自动化）；三平台钩子行为一致；dogfooding 生效；`v0.1.0` 发布。
 - **M2 出口**：`docs/requirements.md` 第 6 节验收用例 16–20 通过（mock HTTP，不访问真实模型）；`status` / `doctor` 正确展示 AI 状态且不泄露 Key；双语文档与 ADR 更新；`v0.2.0` 发布。
 - **M3 出口**：`docs/requirements.md` 第 6 节验收用例 21–23 通过（mock HTTP，不访问真实模型）；模板/自定义提示词/错误路径测试覆盖；`status` / `doctor` 展示新配置且不泄露提示词内容或 Key；双语文档与 ADR 0002 更新。
+- **M4 出口**：`docs/requirements.md` 第 6 节验收用例 24–27 通过；四等级语义、优先级、`discover`、`level` 留痕与损坏配置 fail closed 均有单测/验收覆盖；既有 strict 行为与旧测试全部保持通过；双语文档与 ADR 0003 更新。
 
 ### 8.2 MVP 明确不做（Out of Scope）
 
 **留待后续阶段（已规划，不在 MVP 实现）**
 
 - P1：GitHub Actions workflow 生成、Branch Protection / Rulesets 与 required checks 配置、secret scanning 与 push protection 开启、`audit --remote` 远端验证；
-- P2：跨环境安装脚本、`gitwarden fix` 与 `git-filter-repo` 历史清理集成、组织级 / 多仓库策略、GitHub App。
+- P2：跨环境安装脚本、`gitwarden fix` 与 `git-filter-repo` 历史清理集成、组织级策略与跨设备策略分发、GitHub App。
 
 **永久非目标（不做）**
 
@@ -320,7 +331,8 @@ LICENSE
 - 不提供中文 CLI 输出（文档双语的 README 即可）；
 - 不限制 AI Agent 正常编码，只限制公开边界与提交 / 推送门禁；
 - M2 的 AI 审查不做自动修复、多模型投票、Agent 工具调用、历史逐 commit 审查，也不新增第三方运行时依赖；
-- M3 的提示词自定义不提供变量插值、远程提示词下载、每 commit diff 审查，且不能移除固定安全/JSON 输出契约。
+- M3 的提示词自定义不提供变量插值、远程提示词下载、每 commit diff 审查，且不能移除固定安全/JSON 输出契约；
+- M4 的仓库发现不自动给仓库写配置、不覆盖仓库本地 `core.hooksPath`、不处理嵌套子模块；用户级策略不提供远程同步、组织级策略或防篡改能力。
 
 ### 8.3 范围变更控制
 

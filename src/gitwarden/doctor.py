@@ -8,7 +8,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from gitwarden import ai, hooks, locations
+from gitwarden import ai, hooks, locations, policy
 from gitwarden import config as config_module
 
 STATUS_OK = "OK"
@@ -205,6 +205,43 @@ def check_hooks(repo_root: Path) -> CheckResult:
     )
 
 
+def check_policy(repo_root: Path, config: config_module.Config | None = None) -> CheckResult:
+    """Check which enforcement level applies to the repository.
+
+    Args:
+        repo_root: Repository root.
+        config: Validated repository configuration, if present.
+
+    Returns:
+        A diagnostic result describing the effective policy level and source.
+    """
+    try:
+        if config is not None:
+            effective = policy.resolve_policy(repo_root, config)
+        else:
+            guard = policy.resolve_guard(repo_root)
+            effective = guard.effective if guard is not None else None
+    except config_module.ConfigError as exc:
+        return CheckResult("policy", STATUS_FAIL, f"invalid policy configuration: {exc}")
+    if effective is None:
+        return CheckResult(
+            "policy",
+            STATUS_INFO,
+            "no policy applies (run gitwarden init or configure the user default policy)",
+        )
+    if effective.level == "off":
+        return CheckResult(
+            "policy",
+            STATUS_INFO,
+            f"level off ({effective.source}) — GitWarden checks are skipped",
+        )
+    return CheckResult(
+        "policy",
+        STATUS_OK,
+        f"level {effective.level} ({effective.source})",
+    )
+
+
 def check_ai(config: config_module.Config, *, repo_root: Path | None = None) -> CheckResult:
     """Check optional AI review settings, prompt file, and API key availability.
 
@@ -290,6 +327,7 @@ def run_doctor(cwd: Path | None = None) -> list[CheckResult]:
                 f"{config_module.CONFIG_FILENAME} not found (repository is not initialized)",
             )
         )
+        results.append(check_policy(repo_root))
         results.append(check_gitleaks(required=False))
         return results
 
@@ -301,6 +339,7 @@ def run_doctor(cwd: Path | None = None) -> list[CheckResult]:
         return results
 
     results.append(CheckResult("config", STATUS_OK, f"valid: {config_path}"))
+    results.append(check_policy(repo_root, config))
     results.append(check_identifiers(config))
     results.append(check_ai(config, repo_root=repo_root))
     results.append(check_launcher())

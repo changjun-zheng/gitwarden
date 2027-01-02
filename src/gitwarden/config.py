@@ -13,6 +13,9 @@ DEFAULT_IDENTIFIERS_FILE = "~/.config/gitwarden/identifiers.txt"
 DEFAULT_PLACEHOLDER_USERS: tuple[str, ...] = ("me", "user", "username", "yourname")
 GITLEAKS_MODES: tuple[str, ...] = ("auto", "required", "off")
 SUPPORTED_VISIBILITIES: tuple[str, ...] = ("public",)
+POLICY_LEVELS: tuple[str, ...] = ("strict", "standard", "advisory", "off")
+GLOBAL_POLICY_LEVELS: tuple[str, ...] = ("standard", "advisory", "off")
+DEFAULT_REPO_POLICY_LEVEL = "strict"
 AI_PROVIDERS: tuple[str, ...] = ("openai", "anthropic")
 AI_MODES: tuple[str, ...] = ("blocking", "advisory")
 AI_TEMPLATES: tuple[str, ...] = ("public-boundary", "privacy", "security", "code-quality")
@@ -27,8 +30,11 @@ DEFAULT_AI_BASE_URLS: dict[str, str] = {
     "anthropic": "https://api.anthropic.com",
 }
 
-_ALLOWED_TOP_LEVEL = frozenset({"project", "paths", "privacy", "secrets", "checks", "github", "ai"})
+_ALLOWED_TOP_LEVEL = frozenset(
+    {"project", "guard", "paths", "privacy", "secrets", "checks", "github", "ai"}
+)
 _PROJECT_KEYS = frozenset({"name", "visibility"})
+_GUARD_KEYS = frozenset({"level"})
 _PATHS_KEYS = frozenset({"allow"})
 _PRIVACY_KEYS = frozenset(
     {
@@ -72,6 +78,13 @@ class ProjectConfig:
 
     name: str = ""
     visibility: str = "public"
+
+
+@dataclass(frozen=True)
+class GuardConfig:
+    """Enforcement level settings from the ``[guard]`` table."""
+
+    level: str = DEFAULT_REPO_POLICY_LEVEL
 
 
 @dataclass(frozen=True)
@@ -143,6 +156,7 @@ class Config:
     secrets: SecretsConfig
     checks: ChecksConfig
     ai: AIConfig = AIConfig()
+    guard: GuardConfig = GuardConfig()
 
 
 def _get_table(data: Mapping[str, Any], name: str) -> Mapping[str, Any]:
@@ -326,6 +340,13 @@ def parse_config(data: Mapping[str, Any]) -> Config:
     if not isinstance(visibility, str) or visibility not in SUPPORTED_VISIBILITIES:
         raise ConfigError("project.visibility must be 'public' in this MVP")
 
+    guard_data = _get_table(data, "guard")
+    _reject_unknown_keys(guard_data, _GUARD_KEYS, "guard")
+    guard_level = guard_data.get("level", DEFAULT_REPO_POLICY_LEVEL)
+    if not isinstance(guard_level, str) or guard_level not in POLICY_LEVELS:
+        levels = ", ".join(POLICY_LEVELS)
+        raise ConfigError(f"guard.level must be one of: {levels}")
+
     paths_data = _get_table(data, "paths")
     _reject_unknown_keys(paths_data, _PATHS_KEYS, "paths")
     if "allow" not in paths_data:
@@ -442,6 +463,7 @@ def parse_config(data: Mapping[str, Any]) -> Config:
 
     return Config(
         project=ProjectConfig(name=name.strip(), visibility=visibility),
+        guard=GuardConfig(level=guard_level),
         paths=PathsConfig(allow=allow),
         privacy=PrivacyConfig(
             block_identifiers=block_identifiers,

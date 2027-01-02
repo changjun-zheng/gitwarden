@@ -1,4 +1,4 @@
-# GitWarden 需求文档（MVP · P0 本地硬门禁 + M2/M3 可选 AI 审查）
+# GitWarden 需求文档（MVP · P0 本地硬门禁 + M2/M3/M4 策略等级与仓库发现）
 
 > 项目名：**GitWarden**（命令名 / PyPI 包名 / npm 包名均为 `gitwarden`）
 > 中文定位语：**公开仓库的守门人**（公开仓库警戒线）
@@ -47,7 +47,7 @@
 
 MVP **只做 P0：本地硬门禁**。包括：
 
-- 5 个 CLI 命令：`init` / `audit` / `status` / `doctor` / `uninstall`；
+- 5 个 MVP CLI 命令：`init` / `audit` / `status` / `doctor` / `uninstall`；M4 新增 `discover` / `level`；
 - 路径白名单守卫（默认白名单模式）；
 - 隐私扫描（个人标识符、邮箱、本机路径）与内置密钥模式扫描（gitleaks 可选增强）；
 - pre-commit 与 pre-push 钩子（pre-push 可执行配置的 lint/test 门禁）；
@@ -72,6 +72,14 @@ MVP 明确**不包含**（见第 7 节）：CI workflow 生成、GitHub 分支�
 - `[ai] extra_instructions` 追加项目特定审查要求（最多 4000 字符），与模板或自定义提示词叠加；
 - prompt 文件读取或校验失败按 AI 审查失败处理（遵循 `fail_closed`），且不发起模型请求；
 - `status` / `doctor` 展示模板、自定义 prompt 文件与项目要求是否配置（不输出提示词内容、不泄露 Key）。
+
+**M4 策略等级、用户级默认策略与仓库发现（2027-01-02 新增）**：
+
+- 新增 `strict` / `standard` / `advisory` / `off` 四个约束等级；仓库级配置默认 `strict`，行为与 M1 完全一致；
+- 用户级默认策略位于 `~/.config/gitwarden/policy.toml`，存在时自动覆盖没有 `.gitwarden.toml` 的仓库（推荐默认 `standard`）；本机仓库覆盖位于 `~/.config/gitwarden/overrides.toml`，优先级为：本机覆盖 > 仓库配置 > 用户默认；
+- 新增 `gitwarden discover [PATH]` 只读扫描目录树中的 Git 仓库，报告策略等级、来源、配置文件合法性与钩子覆盖问题，支持 `--max-depth` 与 `--json`；
+- 新增 `gitwarden level [LEVEL] --reason TEXT` 查看或设置当前仓库的本机等级覆盖，并将每次变更（时间、仓库、旧/新等级、原因）写入 `~/.config/gitwarden/levels.log`；
+- 不自动修改任何仓库文件或仓库级 `core.hooksPath`；AI 审查默认仍关闭，不因设置用户级默认策略而自动启用。
 
 ---
 
@@ -105,12 +113,14 @@ MVP 明确**不包含**（见第 7 节）：CI workflow 生成、GitHub 分支�
 
 ### 4.1 CLI 命令总览
 
-| 命令 | 作用 | MVP 关键参数 |
+| 命令 | 作用 | 关键参数 |
 |---|---|---|
 | `gitwarden init` | 初始化当前仓库：生成配置、安装钩子、创建词表模板、写入启动器 | `--local`：仅安装仓库级钩子；默认全局安装 |
 | `gitwarden audit` | 审计当前仓库：文件树、本地钩子、历史、绕过记录 | `--local`、`--history`、`--json` |
 | `gitwarden status` | 查看当前保护状态 | 无 |
 | `gitwarden doctor` | 检查运行依赖与安装完整性 | 无 |
+| `gitwarden discover` | 只读扫描目录树中的 Git 仓库及其保护覆盖情况 | `[PATH]`、`--max-depth`、`--json` |
+| `gitwarden level` | 查看或设置当前仓库的本机约束等级覆盖 | `[strict|standard|advisory|off]`、`--reason` |
 | `gitwarden uninstall` | 卸载已安装的 GitWarden 钩子与启动器，恢复原钩子配置 | 无（MVP 不改远端保护） |
 
 **退出码约定**：`0` = 通过；`1` = 发现违规或检查失败（阻断）；`2` = 用法错误或环境不可用。
@@ -159,6 +169,7 @@ MVP 明确**不包含**（见第 7 节）：CI workflow 生成、GitHub 分支�
 输出当前仓库的保护状态概览：
 
 - 是否存在 `.gitwarden.toml` 及配置是否合法；
+- 当前生效的约束等级、来源（本机覆盖 / 仓库配置 / 用户默认 / 未受保护）以及最近的等级变更记录；
 - 保护安装方式（全局 / 仓库级）与钩子是否就位；
 - 词表文件是否存在；
 - gitleaks 是否可用（可选增强状态）；
@@ -172,6 +183,7 @@ MVP 明确**不包含**（见第 7 节）：CI workflow 生成、GitHub 分支�
 - Python 版本（要求 3.11+）与运行环境；
 - `git` 是否可用；
 - 配置能否解析、schema 是否合法；
+- 当前生效的策略等级与来源；用户级策略或覆盖文件非法时标记 FAIL；
 - 个人标识符词表是否存在、是否为空模板；
 - 全局启动器与钩子文件是否有效、是否指向当前可用环境；
 - 平台 Shell 环境是否满足钩子执行要求（Windows 下为 Git Bash，macOS/Linux 为 POSIX sh）；
@@ -323,6 +335,75 @@ MVP 明确**不包含**（见第 7 节）：CI workflow 生成、GitHub 分支�
 
 ---
 
+### 4.15 约束等级（M4）
+
+`[guard] level` 与本机覆盖共同决定仓库的执行强度：
+
+| 等级 | 行为 |
+|---|---|
+| `strict` | 默认值，保持 M1–M3 完整门禁：路径白名单、隐私、密钥（含 gitleaks 按配置）、`[checks] pre_push` 命令、AI 审查均按配置阻断；`pre-commit` / `pre-push` 扫描完整快照与最终树。 |
+| `standard` | 仅 `secrets.*` 与基础设施错误（`git.*`）保持阻断；隐私、路径、AI 及其它错误降级为 warning 并加 `[standard] ` 前缀；钩子中的路径白名单、gitleaks、pre-push 命令跳过，`pre-commit` / `pre-push` 仅扫描变更新增行；AI 仅在仓库显式启用时运行，其结果同样降级。 |
+| `advisory` | 所有扫描 error 降级为 warning 并加 `[advisory] ` 前缀，永不阻断；钩子仅扫描变更新增行，跳过路径白名单、gitleaks 与 pre-push 命令；AI 若启用则仅提示。 |
+| `off` | 完全跳过 GitWarden 检查（不运行静态扫描、AI 或 pre-push 命令），仍链式执行仓库原有钩子；本机 `off` 覆盖对配置损坏的仓库同样生效。 |
+
+- `audit --local` / `--history` 仍执行完整诊断扫描，但按当前等级应用上述降级/跳过规则；`audit` 在 `off` 等级下返回 `policy.disabled` info（exit 0）。
+- 等级只降低 GitWarden 自身门禁，不能绕过仓库原有钩子或 Git 本身的检查。
+
+### 4.16 用户级默认策略与本机覆盖（M4）
+
+- 用户级默认策略文件：`~/.config/gitwarden/policy.toml`
+
+  ```toml
+  [guard]
+  level = "standard"   # standard / advisory / off
+  ```
+
+  - 文件不存在时保持向后兼容：没有 `.gitwarden.toml` 的仓库不执行 GitWarden 检查；
+  - 文件存在且合法时，没有 `.gitwarden.toml` 的仓库使用该默认等级和运行时默认配置（不启用 AI、未配置 pre-push 命令、白名单为空但非 strict 不检查路径）；
+  - 用户默认只接受 `standard` / `advisory` / `off`；`strict` 需要仓库级白名单，因此在 `policy.toml` 中配置 `strict` 视为非法并 fail closed；
+  - 未知键、非法 TOML、非法等级均报配置错误，钩子与审计 fail closed。
+- 本机仓库覆盖文件：`~/.config/gitwarden/overrides.toml`（由 `gitwarden level` 原子写入）
+
+  ```toml
+  [overrides."C:/Users/me/project"]
+  level = "advisory"
+  ```
+
+- 生效优先级：**本机仓库覆盖 > 仓库 `.gitwarden.toml` > 用户级默认策略**；三者都没有时仓库不受保护。
+- 仓库 `.gitwarden.toml` 可选新增 `[guard] level`，省略时默认 `strict`；`init` 生成的配置显式写入 `level = "strict"`。
+- 本机覆盖设为 `strict` 但仓库没有 `.gitwarden.toml` 时拒绝生效并提示先运行 `gitwarden init`；用户默认策略不接受 `strict`。
+- 覆盖文件或用户策略文件损坏时 fail closed（阻断提交/推送并提示修复），不得静默退化放行。
+
+### 4.17 `gitwarden discover`（M4）
+
+- 用法：`gitwarden discover [PATH] [--max-depth N] [--json]`；`PATH` 省略时默认用户主目录，`--max-depth` 默认 `6`，负数报用法错误（exit 2）。
+- 扫描规则（只读，不修改任何文件或 Git 配置）：
+  - 以 `.git` 目录或 `.git` 文件（worktree）判定 Git 仓库；
+  - 跳过依赖/缓存/应用数据等重型目录（如 `node_modules`、`.venv`、`venv`、`__pycache__`、`.cache`、`.npm`、`.cargo`、`AppData`、`Library` 等）；
+  - 不跟随符号链接目录，不进入已识别仓库内部继续扫描；
+  - 无权限访问的目录记录到 `warnings` 并继续扫描。
+- 每个仓库报告：真实路径、生效等级与来源、配置是否存在/合法/错误信息、钩子模式、钩子问题、是否受保护。
+- 钩子检查：
+  - 全局/仓库级 GitWarden 钩子有效时分别标记 `global` / `local`；
+  - 仓库本地 `core.hooksPath` 指向其它目录（例如 `scripts/git-hooks`）时标记“本地 core.hooksPath 覆盖全局钩子”并视为未受保护；**不自动覆盖**；
+  - 未安装钩子或钩子/启动器缺失时给出明确问题描述。
+- 人类可读输出包含根目录、用户默认等级、仓库列表和汇总；`--json` 输出 `schema_version = 1`、`command = "discover"`、`repositories`、`warnings`、`summary`。
+- 退出码：成功扫描返回 0（即使存在未受保护仓库）；路径不存在/不是目录/参数非法返回 2。
+
+### 4.18 `gitwarden level` 与等级变更留痕（M4）
+
+- `gitwarden level`：在当前仓库输出生效等级、来源、用户默认等级、仓库配置等级与最近一次变更记录。
+- `gitwarden level <strict|standard|advisory|off> --reason TEXT`：
+  - `--reason` 必填，去除首尾空白后非空，不超过 500 字符，不含控制字符；
+  - 规范化仓库绝对路径后写入 `~/.config/gitwarden/overrides.toml`，不改动仓库文件与工作区；
+  - 向 `~/.config/gitwarden/levels.log` 追加一行 JSON：`timestamp`（UTC）、`repo`、`old_level`、`old_source`、`new_level`、`reason`；历史记录损坏行忽略但不影响读取；
+  - 设置 `strict` 要求仓库已有 `.gitwarden.toml`，否则返回失败并提示 `gitwarden init`；
+  - 成功返回 0；缺少原因等用法错误返回 2；配置/写入失败返回 1。
+- `gitwarden status` 展示当前策略与来源、最近等级变更原因；`gitwarden audit` 在 `off` 等级下返回 `policy.disabled`。
+- 该命令供用户或 AI Agent 在用户明确要求“不要用/降低约束”时直接调用；本地钩子不是防篡改机制，`--no-verify` 或手工修改配置仍可绕过，但命令变更会留下本地日志。
+
+---
+
 ## 5. 配置文件规范（`.gitwarden.toml`）
 
 - 位置：仓库根目录，文件名 `.gitwarden.toml`；
@@ -333,6 +414,10 @@ MVP 明确**不包含**（见第 7 节）：CI workflow 生成、GitHub 分支�
 [project]
 name = "my-repo"
 visibility = "public"
+
+[guard]
+# strict（默认，完整公开边界门禁） / standard / advisory / off
+level = "strict"
 
 [paths]
 # 白名单模式（MVP 唯一模式）：allow 之外的路径一律视为越界
@@ -399,11 +484,13 @@ fail_closed = true
 约束：
 
 - `[paths] allow` 必填且不能为空；
+- `[guard] level` 可省略（默认 `strict`），必须是 `strict` / `standard` / `advisory` / `off` 之一；`[guard]` 出现未知键时配置非法；
 - 所有布尔开关缺省值均为「开启/安全默认」；
 - 配置解析失败或 schema 不合法时 fail closed；
 - `[ai]` 表默认关闭且不写入 API Key；任何在 `[ai]` 中出现 `api_key` 等未知字段的配置均视为非法；
 - `ai.template` 必须是四个内置模板之一；`ai.prompt_file` 必须为空或仓库内相对路径（禁止绝对路径、`..` 与 `~`）；`ai.extra_instructions` 为字符串且不超过 4000 字符；
-- 后续阶段的 `[github]` 等服务端配置字段在 MVP 中仅预留，不生效。
+- 后续阶段的 `[github]` 等服务端配置字段在 MVP 中仅预留，不生效；
+- 用户级文件位于 `~/.config/gitwarden/`：`policy.toml` 保存默认等级（仅 `standard` / `advisory` / `off`），`overrides.toml` 保存本机仓库覆盖（由 `gitwarden level` 管理），`levels.log` 追加记录等级变更。
 
 ---
 
@@ -432,6 +519,10 @@ fail_closed = true
 21. `[ai] template` 可切换 `public-boundary`（默认）、`privacy`、`security`、`code-quality` 四个内置模板：不同模板产生不同审查范围说明，但都包含不可信数据提示与统一 JSON 输出契约；非法模板名被配置解析拒绝。
 22. 设置 `[ai] prompt_file` 指向仓库内 UTF-8 相对路径文件时，文件内容替代所选模板的任务说明并保留固定安全/JSON 契约；`extra_instructions` 在模板或自定义提示词之后追加；缺失、空文件、超 32 KiB、非 UTF-8 或路径逃逸均产生 `ai.review-failed` 且不发起模型请求（遵循 `fail_closed`）。
 23. `status` 与 `doctor` 展示 `template`、`prompt_file` 与 `extra_instructions` 是否配置（不输出提示词内容或 Key）；`doctor` 本地校验提示词文件有效性与可读性且不发起网络请求。
+24. 用户级 `policy.toml` 配置 `level = "standard"` 时，没有 `.gitwarden.toml` 的仓库自动受约束：`pre-commit` 对暂存新增行执行密钥阻断、隐私问题降级提示，路径白名单不生效；密钥仍被阻断，隐私问题不阻断；`advisory` 下密钥也只提示不阻断；无用户策略文件时未配置仓库仍直接放行。
+25. 在已配置仓库中执行 `gitwarden level off --reason "..."` 后，本机覆盖生效且不改动仓库文件：`pre-commit` / `pre-push` 不再执行 GitWarden 检查，`status` 显示 `Policy: off (local override)` 与变更原因，`audit --local` 返回 `policy.disabled`；等级变更记录写入 `levels.log`，缺少 `--reason` 时返回用法错误。
+26. `gitwarden discover [PATH] --json` 能发现嵌套 Git 仓库，跳过 `node_modules` / `.venv` 等目录，遵守 `--max-depth`，不跟随符号链接；报告每个仓库的等级、来源、配置合法性与钩子状态，并将本地 `core.hooksPath` 覆盖（如 `scripts/git-hooks`）标记为未受保护；`--json` 输出合法且稳定的结构。
+27. 用户策略或覆盖文件非法（如 `policy.toml` 中 `level = "bogus"`、未知键、非法 TOML）时，未配置仓库的 `pre-commit` / `git commit` fail closed 并返回阻断错误；`audit` 产生 `policy.invalid` 或 `config.invalid` 阻断项；`strict` 在用户默认策略或没有 `.gitwarden.toml` 的本机覆盖中不生效并报可操作错误。
 
 ---
 
@@ -447,6 +538,8 @@ fail_closed = true
 - AI 审查不自动修改文件、不自动修复、不调用工具或访问其他网络资源，不做多模型投票、对话式追问或逐历史 commit 审查；AI 可能漏报或误报，用户需自行选择可信端点并保留静态门禁与人工复核。
 - AI 审查提示词自定义不提供变量插值、远程提示词下载、每 commit diff 审查或移除固定安全/JSON 输出契约的能力；提示词效果仍受模型能力影响，可能存在误报或漏报。
 - AI 审查不保证兼容全部厂商私有扩展；仅承诺 OpenAI `/chat/completions` 与 Anthropic `/v1/messages` 的基础文本请求/响应格式，额外字段或自定义鉴权由用户在 `base_url` 兼容网关侧处理。
+- 仓库发现默认只读：不自动给每个仓库写入 `.gitwarden.toml`，不自动修改仓库本地 `core.hooksPath`，也不处理子模块/嵌套仓库（遇到已识别仓库即停止向下扫描）。
+- 用户级策略仅作用于当前机器和当前用户；不提供远程下发、组织级策略、跨设备同步或防篡改保护。`gitwarden level` 的日志仅用于本机留痕，不能阻止有命令权限的用户或 AI Agent 手工改配置或使用 `--no-verify`。
 
 ---
 
@@ -501,10 +594,20 @@ fail_closed = true
 - 测试覆盖配置校验、模板差异、自定义提示词、错误路径与验收用例 21–23；
 - 文档更新（requirements、ADR 0002、双语 README、CHANGELOG）。
 
+### M4：策略等级、用户级默认策略与仓库发现（2027-01-02 新增）
+
+- `[guard] level` 配置与 `strict` / `standard` / `advisory` / `off` 四等级执行语义；
+- 用户级 `policy.toml`、本机 `overrides.toml` 与优先级解析；未配置用户策略时保持旧行为；用户策略/覆盖损坏 fail closed；
+- `gitwarden level` 查看/设置本机覆盖，强制 `--reason` 并追加 `levels.log` 留痕；
+- `gitwarden discover` 只读扫描用户目录树，跳过重型目录与符号链接，报告等级/配置/钩子覆盖状态；
+- `engine` / `audit` / `status` / `doctor` 接入策略等级；`init` 写入 `[guard] level = "strict"`；
+- 测试覆盖等级降级语义、优先级、离线发现、留痕、损坏配置 fail closed 与验收用例 24–27；
+- 文档更新（requirements、ADR 0003、双语 README、CHANGELOG）。
+
 ### 后续阶段（非 MVP）
 
 - **P1**：生成 GitHub Actions workflow、配置分支保护/rulesets 与 required checks、开启 secret scanning + push protection、`audit --remote` 远端验证。
-- **P2**：跨环境安装脚本、`gitwarden fix` 集成 `git-filter-repo`、泄露后处置与删库重建指引、组织级/多仓库策略。
+- **P2**：跨环境安装脚本、`gitwarden fix` 集成 `git-filter-repo`、泄露后处置与删库重建指引、组织级策略与跨设备策略分发。
 
 ---
 
@@ -518,8 +621,8 @@ fail_closed = true
 | 许可证 | MIT |
 | MVP 范围 | 仅 P0 本地硬门禁 |
 | 语言与分发 | Python 3.11+，纯标准库零依赖，uvx/pipx 分发 |
-| 命令集 | `init` / `audit` / `status` / `doctor` / `uninstall`；`audit` 支持 `--local`、`--history`、`--json` |
-| 钩子安装 | 全局为主 + `--local` 仓库级可选；只对带 `.gitwarden.toml` 的仓库生效 |
+| 命令集 | `init` / `audit` / `status` / `doctor` / `uninstall`；`audit` 支持 `--local`、`--history`、`--json`；M4 新增 `discover` / `level` |
+| 钩子安装 | 全局为主 + `--local` 仓库级可选；仓库带 `.gitwarden.toml` 或用户级默认策略存在时生效 |
 | 旧钩子共存 | 独立目录管理，安装时记录并链式调用原 `~/.githooks` 钩子，不修改原目录 |
 | 钩子运行方式 | 安装时写入全局启动器，钩子直接调用、离线可跑；`doctor` 检测失效并 `init` 刷新 |
 | 配置 | `.gitwarden.toml`（TOML，仓库根目录） |
@@ -542,3 +645,8 @@ fail_closed = true
 | M3 自定义提示词 | `[ai] prompt_file` 为仓库内相对路径 UTF-8 文件（≤32 KiB）；替代模板任务说明但保留固定安全与 JSON 输出契约；禁止绝对路径、`..`、`~` 与符号链接逃逸；读取失败 fail closed |
 | M3 项目特定要求 | `[ai] extra_instructions` 为单字符串（≤4000 字符），追加在模板或自定义提示词之后 |
 | M3 提示词分层 | 固定安全+输出契约 → 任务说明（模板或 prompt_file）→ 项目特定要求；`status`/`doctor` 不输出提示词内容，`doctor` 仅本地校验提示词文件 |
+| M4 策略等级 | 新增 `strict`（默认，保持原门禁）/ `standard`（仅密钥与 `git.*` 阻断）/ `advisory`（只提示）/ `off`（跳过 GitWarden，仍链式执行原钩子）；钩子非严格等级仅扫描变更新增行 |
+| M4 用户级默认 | `~/.config/gitwarden/policy.toml` 配置默认等级（仅 `standard`/`advisory`/`off`，不接受 `strict`）；文件不存在时无 `.gitwarden.toml` 仓库仍直接放行；优先级：本机覆盖 > 仓库 `.gitwarden.toml` > 用户默认 |
+| M4 本机覆盖与留痕 | `gitwarden level <level> --reason TEXT` 写 `overrides.toml` 并向 `levels.log` 追加 JSON 记录；不修改仓库文件；要求非空理由（≤500 字符、无控制字符）；`strict` 覆盖要求已有 `.gitwarden.toml` |
+| M4 仓库发现 | `gitwarden discover [PATH] [--max-depth N] [--json]` 只读扫描，跳过重型目录与符号链接；报告等级/来源/配置/钩子状态，检测本地 `core.hooksPath` 覆盖但不自动修改 |
+| M4 失败与边界 | 用户策略/覆盖损坏 fail closed；本地钩子非防篡改机制，`--no-verify` 仍可绕过但降级操作有本地日志 |

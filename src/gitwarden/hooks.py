@@ -249,6 +249,11 @@ def global_hooks_path() -> str | None:
     return _config_get(["--global", "--get", "core.hooksPath"])
 
 
+def repo_local_hooks_path(repo: Path) -> str | None:
+    """Return the raw repository-local ``core.hooksPath`` value, if set."""
+    return _repo_local_hooks_path(repo)
+
+
 def _repo_local_hooks_path(repo: Path) -> str | None:
     return _config_get(["--local", "--get", "core.hooksPath"], cwd=repo)
 

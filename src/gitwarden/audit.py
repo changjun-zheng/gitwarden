@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from gitwarden import ai, bypass, engine, git, hooks, paths, privacy, secrets
+from gitwarden import ai, bypass, engine, git, hooks, paths, policy, privacy, secrets
 from gitwarden.config import CONFIG_FILENAME, Config, ConfigError, load_repo_config
 from gitwarden.findings import (
     SEVERITY_ERROR,
@@ -104,28 +104,34 @@ def _path_findings(policy: paths.PathPolicy, candidates: list[str]) -> list[Find
     ]
 
 
-def _audit_local(repo: Path, config: Config) -> tuple[list[Finding], list[dict[str, object]]]:
-    findings: list[Finding] = []
+def _audit_local(
+    repo: Path, config: Config, *, level: str = "strict"
+) -> tuple[list[Finding], list[dict[str, object]]]:
+    scan_findings: list[Finding] = []
     tracked = git.tracked_paths(repo)
-    policy = paths.PathPolicy.from_patterns(config.paths.allow)
-    findings.extend(_path_findings(policy, tracked))
+    if level == "strict":
+        path_policy = paths.PathPolicy.from_patterns(config.paths.allow)
+        scan_findings.extend(_path_findings(path_policy, tracked))
 
     worktree_files = git.read_worktree_files(repo, tracked)
-    identifiers = engine.load_identifiers_with_findings(config, findings)
+    identifiers = engine.load_identifiers_with_findings(config, scan_findings)
     for path, content in worktree_files.items():
         if b"\x00" in content[: engine.BINARY_PROBE_BYTES]:
             continue
         text = content.decode("utf-8", errors="replace")
-        findings.extend(
+        scan_findings.extend(
             privacy.scan_privacy(text, config.privacy, identifiers=identifiers, path=path)
         )
         if config.secrets.builtin:
-            findings.extend(
+            scan_findings.extend(
                 secrets.scan_builtin_secrets(text, allowlist=config.secrets.allowlist, path=path)
             )
-    findings.extend(secrets.run_gitleaks_snapshot(worktree_files, config.secrets))
-    if config.ai.enabled and worktree_files and not any(finding.blocking for finding in findings):
-        findings.extend(ai.review_snapshot(worktree_files, config, repo_root=repo))
+    scan_findings.extend(secrets.run_gitleaks_snapshot(worktree_files, config.secrets))
+    scan_findings = policy.apply_level(scan_findings, level)
+    findings: list[Finding] = list(scan_findings)
+    if config.ai.enabled and worktree_files and not any(f.blocking for f in scan_findings):
+        ai_findings = ai.review_snapshot(worktree_files, config, repo_root=repo)
+        findings.extend(policy.apply_level(ai_findings, level))
 
     install = hooks.inspect_install(repo)
     if install.mode == "none":
@@ -176,29 +182,32 @@ def _audit_local(repo: Path, config: Config) -> tuple[list[Finding], list[dict[s
     return findings, bypass_entries
 
 
-def _audit_history(repo: Path, config: Config) -> list[Finding]:
-    findings: list[Finding] = []
-    identifiers = engine.load_identifiers_with_findings(config, findings)
-    policy = paths.PathPolicy.from_patterns(config.paths.allow)
+def _audit_history(repo: Path, config: Config, *, level: str = "strict") -> list[Finding]:
+    scan_findings: list[Finding] = []
+    identifiers = engine.load_identifiers_with_findings(config, scan_findings)
+    path_policy = paths.PathPolicy.from_patterns(config.paths.allow)
     for commit in git.all_commits(repo):
         changes = git.changed_paths(repo, commit)
         deleted = [change.path for change in changes if change.status == "D"]
-        for path in policy.disallowed([change.path for change in changes], deleted=deleted):
-            findings.append(
-                Finding(
-                    rule="path.not-allowed",
-                    severity=SEVERITY_ERROR,
-                    path=path,
-                    commit=commit,
-                    message=(
-                        f'path "{path}" is not allowed by [paths] allow — remove it from '
-                        "history or rewrite history before publishing"
-                    ),
+        if level == "strict":
+            for path in path_policy.disallowed(
+                [change.path for change in changes], deleted=deleted
+            ):
+                scan_findings.append(
+                    Finding(
+                        rule="path.not-allowed",
+                        severity=SEVERITY_ERROR,
+                        path=path,
+                        commit=commit,
+                        message=(
+                            f'path "{path}" is not allowed by [paths] allow — remove it from '
+                            "history or rewrite history before publishing"
+                        ),
+                    )
                 )
-            )
         for added in git.added_lines(repo, commit):
             for finding in engine.scan_added_line(added, config, identifiers):
-                findings.append(
+                scan_findings.append(
                     Finding(
                         rule=finding.rule,
                         severity=finding.severity,
@@ -208,8 +217,8 @@ def _audit_history(repo: Path, config: Config) -> list[Finding]:
                         message=finding.message,
                     )
                 )
-    findings.extend(secrets.run_gitleaks_history(repo, config.secrets))
-    return findings
+    scan_findings.extend(secrets.run_gitleaks_history(repo, config.secrets))
+    return policy.apply_level(scan_findings, level)
 
 
 def run_audit(
@@ -236,30 +245,88 @@ def run_audit(
     mode = "+".join(modes) if modes else "local"
 
     config_path = repo / CONFIG_FILENAME
-    if not config_path.exists():
+    repo_config: Config | None = None
+    try:
+        override_level = policy.local_override_level(repo)
+    except ConfigError as exc:
+        finding = Finding(
+            rule="policy.invalid",
+            severity=SEVERITY_ERROR,
+            message=f"invalid user policy or overrides — fix them: {exc}",
+        )
+        return AuditReport(mode=mode, findings=(finding,))
+    if override_level == "off":
+        finding = Finding(
+            rule="policy.disabled",
+            severity=SEVERITY_INFO,
+            message=(
+                "GitWarden is disabled for this repository "
+                f"(level=off, source={policy.SOURCE_LOCAL_OVERRIDE})"
+            ),
+        )
+        return AuditReport(
+            mode=mode,
+            findings=(finding,),
+            bypasses=tuple(bypass.read_bypass_log(repo)),
+        )
+    if config_path.exists():
+        try:
+            repo_config = load_repo_config(repo)
+        except ConfigError as exc:
+            finding = Finding(
+                rule="config.invalid",
+                severity=SEVERITY_ERROR,
+                message=f"invalid configuration — fix .gitwarden.toml: {exc}",
+            )
+            return AuditReport(mode=mode, findings=(finding,))
+    try:
+        effective = policy.resolve_policy(repo, repo_config)
+    except ConfigError as exc:
+        finding = Finding(
+            rule="policy.invalid",
+            severity=SEVERITY_ERROR,
+            message=f"invalid user policy or overrides — fix them: {exc}",
+        )
+        return AuditReport(mode=mode, findings=(finding,))
+    if effective is None:
         finding = Finding(
             rule="config.missing",
             severity=SEVERITY_ERROR,
             message=".gitwarden.toml not found — run 'gitwarden init' to create one",
         )
         return AuditReport(mode=mode, findings=(finding,))
-    try:
-        config = load_repo_config(repo)
-    except ConfigError as exc:
+    if effective.level == "strict" and repo_config is None:
         finding = Finding(
-            rule="config.invalid",
+            rule="policy.invalid",
             severity=SEVERITY_ERROR,
-            message=f"invalid configuration — fix .gitwarden.toml: {exc}",
+            message=(
+                "strict requires a repository .gitwarden.toml — run 'gitwarden init' "
+                "or lower the level"
+            ),
         )
         return AuditReport(mode=mode, findings=(finding,))
+    if effective.level == "off":
+        finding = Finding(
+            rule="policy.disabled",
+            severity=SEVERITY_INFO,
+            message=(
+                f"GitWarden is disabled for this repository (level=off, source={effective.source})"
+            ),
+        )
+        return AuditReport(
+            mode=mode,
+            findings=(finding,),
+            bypasses=tuple(bypass.read_bypass_log(repo)),
+        )
 
+    config = repo_config or policy.default_runtime_config()
     findings: list[Finding] = []
     bypass_entries: list[dict[str, object]] = []
     if local:
-        local_findings, bypass_entries = _audit_local(repo, config)
+        local_findings, bypass_entries = _audit_local(repo, config, level=effective.level)
         findings.extend(local_findings)
     if history:
-        findings.extend(_audit_history(repo, config))
+        findings.extend(_audit_history(repo, config, level=effective.level))
     return AuditReport(
         mode=mode,
         findings=tuple(findings),
