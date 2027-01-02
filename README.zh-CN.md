@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/changjun-zheng/gitwarden/actions/workflows/ci.yml/badge.svg)](https://github.com/changjun-zheng/gitwarden/actions/workflows/ci.yml)
 
+[English](README.md) | **简体中文**
+
 **面向开源仓库与 AI Coding Agent 的公开边界守卫工具。**
 
 GitWarden 把仓库卫生规则变成可执行、可验证的硬门禁：路径白名单、个人标识符与密钥扫描、推送前测试门禁，以及同时覆盖当前文件树与完整 Git 历史的审计命令。
@@ -275,6 +277,9 @@ uv run gitwarden --help
 - [开发流程与协作规范](docs/development-process.md)
 - [ADR 0001：可选 AI 审查](docs/adr/0001-optional-ai-review.md)
 - [ADR 0002：AI 审查模板与自定义提示词](docs/adr/0002-ai-review-templates.md)
+- [ADR 0003：用户级策略等级、本地覆盖与只读仓库发现](docs/adr/0003-policy-levels-and-discovery.md)
+- [ADR 0004：内置产物守卫、提交邮箱检查与审计修复指引](docs/adr/0004-standard-artifact-guard-and-commit-privacy.md)
+- [ADR 0005：AI 开源边界引导](docs/adr/0005-ai-open-source-guide.md)
 
 ## 许可证
 
