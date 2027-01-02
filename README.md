@@ -58,6 +58,24 @@ gitwarden uninstall
 
 Exit codes: `0` pass, `1` violations or failed checks, `2` usage or environment errors.
 
+## AI agent quickstart
+
+GitWarden can be fetched, installed, and driven by coding agents without manual downloads:
+
+- **[skills/gitwarden/SKILL.md](skills/gitwarden/SKILL.md)** — ready-to-load Agent Skill with workflow and safety rules.
+- **[docs/for-agents.md](docs/for-agents.md)** — install steps, harness notes, and copy-paste prompts.
+- **[llms.txt](llms.txt)** — compact LLM-friendly project index.
+
+Run without cloning (requires Python 3.11+, Git, and `uv`):
+
+```bash
+uvx --from git+https://github.com/changjun-zheng/gitwarden.git gitwarden --help
+```
+
+Copy-paste prompt for an agent:
+
+> Clone or fetch GitWarden, read `skills/gitwarden/SKILL.md`, then inspect this repository with `gitwarden status --json`, `gitwarden doctor --json`, and `gitwarden audit --local --history --json`. Explain blocking findings using masked values and propose concrete fixes. Do not use `--no-verify`, do not lower the policy level, and do not print secrets.
+
 ## AI open-source guide
 
 Run `gitwarden guide` before opening a repository (requires `[ai] enabled = true` in `.gitwarden.toml` and a configured model/API key):
@@ -280,6 +298,8 @@ Project documentation:
 - [ADR 0003: User-level policy levels, local overrides, and repository discovery](docs/adr/0003-policy-levels-and-discovery.md)
 - [ADR 0004: Built-in artifact guard, commit email checks, and audit next steps](docs/adr/0004-standard-artifact-guard-and-commit-privacy.md)
 - [ADR 0005: AI open-source boundary guide](docs/adr/0005-ai-open-source-guide.md)
+- [ADR 0006: Agent-first packaging and public entry](docs/adr/0006-agent-first-packaging.md)
+- [For AI agents](docs/for-agents.md)
 
 ## License
 

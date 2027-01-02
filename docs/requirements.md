@@ -1,4 +1,4 @@
-# GitWarden 需求文档（MVP · P0 本地硬门禁 + M2/M3/M4/M5/M6）
+# GitWarden 需求文档（M0–M7）
 
 > 项目名：**GitWarden**（命令名 / PyPI 包名 / npm 包名均为 `gitwarden`）
 > 中文定位语：**公开仓库的守门人**（公开仓库警戒线）
@@ -438,6 +438,15 @@ MVP 明确**不包含**（见第 7 节）：CI workflow 生成、GitHub 分支�
 - 退出码：`0` 成功；`1` 静态预检阻断或 AI/配置失败；`2` 不在 Git 仓库等用法错误。AI 输出非法 JSON、缺少 `summary` 或 `suggestions` 时返回失败。
 - 安全约束：快照受 `max_input_bytes` 限制，响应解析后按长度与条数上限截断；模型返回内容只作为建议展示，不自动执行、不修改文件、不进入阻断 findings。
 
+### 4.20 Agent-first 公开入口（M7）
+
+- 公开 `skills/gitwarden/SKILL.md`：包含触发场景、安装/运行命令、标准工作流、安全红线、命令列表、JSON/退出码契约与限制说明，可直接交给豆包工作、Workbuddy、Claude Code、Codex 或其他 Coding Agent 使用。
+- 公开 `llms.txt` 与 `docs/for-agents.md`：提供项目摘要、文档索引、快速安装命令、可复制提示词、harness 使用说明与边界；README 中英文均提供入口链接与 AI Agent Quickstart。
+- 本地 `AGENTS.md` / `CLAUDE.md` 继续由 `.gitignore` 排除、不提交；公开 Agent 入口只包含可公开的使用说明，不包含维护者本地指令。
+- 项目自身 `.gitwarden.toml` 显式 allow `llms.txt`、`docs/for-agents.md`、`skills/**/*.md`，作为“显式放行主动公开的 Agent 入口”的 dogfooding 示例。
+- 安装/运行：支持从仓库直接运行 `uvx --from git+https://github.com/changjun-zheng/gitwarden.git gitwarden --help`；PyPI 发布与 Release 工作流在后续 M7 子项补齐。
+- 机器可读输出：`status --json` 与 `doctor --json` 提供稳定结构（见 §4.4/§4.5）。
+
 ---
 
 ## 5. 配置文件规范（`.gitwarden.toml`）
@@ -563,6 +572,7 @@ fail_closed = true
 28. 用户级 `standard` 策略下，未配置仓库提交 `AGENTS.md` 被 `path.internal-artifact` 阻断，`advisory` 下只提示不阻断，显式 `[paths] allow` 可放行；历史提交使用非 noreply/占位邮箱时 `audit --history` 与 `pre-push` 产生脱敏的 `privacy.commit-email` 阻断项；`audit --json` 包含 `next_steps`，文本报告输出 `Next steps:` 且历史残留与密钥泄露的修复指引正确。
 29. `gitwarden guide --json` 在 `[ai] enabled = true` 且静态预检通过时，将项目快照发送给 mock 模型端点并解析输出项目摘要、相似开源项目、典型公开布局、`public`/`review`/`keep-local` 建议与 README 建议（exit 0）；路径白名单中的 `docs/` 不阻断 guide；静态预检发现阻断性隐私/密钥时返回 `ok=false`、`blocked_by` 非空且不发起模型请求（exit 1）；API Key 不出现在输出或请求正文中。
 30. `gitwarden status --json` 输出合法 JSON，包含 `schema_version`、`command: "status"`、结构化配置/策略/钩子/启动器/绕过字段且不泄露 API Key；`gitwarden doctor --json` 输出合法 JSON，包含 `schema_version`、`command: "doctor"`、`ok`、`checks` 与 `summary`，存在 FAIL 时 exit 1；默认文本输出保持不变。
+31. 仓库公开 `skills/gitwarden/SKILL.md`、`llms.txt`、`docs/for-agents.md`，中英文 README 均链接这些入口并提供 AI Agent Quickstart 与可复制提示词；Skill 包含安装/运行、标准工作流、安全红线与 JSON/退出码说明；本地 `AGENTS.md` / `CLAUDE.md` 仍被忽略且未跟踪。
 
 ---
 
@@ -662,6 +672,12 @@ fail_closed = true
 - 测试覆盖成功路径、静态预检不联网、AI 禁用/缺 Key/非法响应、文本与 JSON 输出、验收用例 29；
 - 文档更新（requirements §4.19、ADR 0005、双语 README、CHANGELOG）。
 
+### M7：Agent-first 打包与公开入口（2027-01-02 新增）
+
+- M7-1：`status --json` 与 `doctor --json` 稳定机器可读输出（验收用例 30）；
+- M7-2：公开 `skills/gitwarden/SKILL.md`、`llms.txt`、`docs/for-agents.md`，中英文 README 增加 AI Agent Quickstart，并显式 allow 项目自身公开 Agent 入口（验收用例 31）；
+- M7-3：PyPI 打包与 Release 发布准备（`uv build` CI 校验、可信发布 workflow、安装文档）。
+
 ### 后续阶段（非 MVP）
 
 - **P1**：生成 GitHub Actions workflow、配置分支保护/rulesets 与 required checks、开启 secret scanning + push protection、`audit --remote` 远端验证。
@@ -713,3 +729,4 @@ fail_closed = true
 | M5 修复指引 | `audit` 文本与 JSON 增加 `next_steps`；只给出手动修复建议，不自动改历史、不删仓库 |
 | M6 guide 定位 | 新增 `gitwarden guide [--json]`：静态隐私/密钥预检通过后调用 `[ai]` 配置的模型，输出项目理解、相似开源项目对比、典型公开结构、逐路径 `public`/`review`/`keep-local` 建议与 README 建议；路径白名单不阻断 guide |
 | M6 guide 参考来源 | 仅使用模型已有通用知识对比相似开源项目，不实时抓取 GitHub；与审查模板/`prompt_file` 独立，使用固定 guide 提示词与 JSON 契约；返回建议不自动执行 |
+| M7 Agent-first 入口 | 公开 `skills/gitwarden/SKILL.md`、`llms.txt`、`docs/for-agents.md`；本地 `AGENTS.md`/`CLAUDE.md` 继续不提交，公开入口由 `.gitwarden.toml` 显式 allow；`status`/`doctor` 增加 `--json`；PyPI 发布另列 M7-3 |

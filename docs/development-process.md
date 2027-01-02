@@ -1,7 +1,7 @@
 # GitWarden 开发流程与协作规范
 
 > 适用对象：个人开发者（Owner）+ AI Coding Agent 工具（Codex、Claude Code、豆包等）
-> 版本：v1.1（2027-01-02）
+> 版本：v1.2（2027-01-02）
 > 关联文档：`docs/requirements.md`（需求基线）、`AGENTS.md`（Agent 本地指令，不提交）
 
 ---
@@ -323,7 +323,15 @@ LICENSE
 | M6-3 | CLI 入口 | 新增 `gitwarden guide [--json]` 与退出码语义；AI 未启用/缺 Key/非法响应给出可操作错误 | M6-2 |
 | M6-4 | 测试与文档 | 单测与验收用例 29；requirements §4.19、ADR 0005、双语 README、CHANGELOG | M6-2, M6-3 |
 
-**建议开发顺序**：`M0-1 → M0-2 / M0-3 → M0-4 / M0-5 → M1-1 与 M1-2 / M1-3 可并行 → M1-4 → M1-5 → M1-6 → M1-7 → M1-8 → M1-9 → M1-10 → M2-1 → M2-2 → M2-3 → M2-4 → M2-5 → M3-1 → M3-2 → M3-3 → M3-4 → M4-1 → M4-2 / M4-3 / M4-4 → M4-5 → M5-1 / M5-2 / M5-3 → M5-4 → M6-1 → M6-2 → M6-3 → M6-4`。
+**M7 Agent-first 打包与公开入口（2027-01-02 新增）**：
+
+| 编号 | 工作项 | 交付物 / 完成标准 | 依赖 |
+|---|---|---|---|
+| M7-1 | 机器可读状态输出 | `status --json` 与 `doctor --json` 稳定结构、测试与文档；验收用例 30 | M1-9, M2-4 |
+| M7-2 | 公开 Agent 入口 | `skills/gitwarden/SKILL.md`、`llms.txt`、`docs/for-agents.md`；中英文 README AI Agent Quickstart；`.gitwarden.toml` 显式 allow；ADR 0006；验收用例 31 | M7-1 |
+| M7-3 | PyPI 打包与发布准备 | `uv build` CI 校验、PyPI Trusted Publishing release workflow、安装与发布说明 | M7-2 |
+
+**建议开发顺序**：`M0-1 → M0-2 / M0-3 → M0-4 / M0-5 → M1-1 与 M1-2 / M1-3 可并行 → M1-4 → M1-5 → M1-6 → M1-7 → M1-8 → M1-9 → M1-10 → M2-1 → M2-2 → M2-3 → M2-4 → M2-5 → M3-1 → M3-2 → M3-3 → M3-4 → M4-1 → M4-2 / M4-3 / M4-4 → M4-5 → M5-1 / M5-2 / M5-3 → M5-4 → M6-1 → M6-2 → M6-3 → M6-4 → M7-1 → M7-2 → M7-3`。
 
 **历史里程碑出口标准（验收基线）**：
 
@@ -334,6 +342,7 @@ LICENSE
 - **M4 出口**：`docs/requirements.md` 第 6 节验收用例 24–27 通过；四等级语义、优先级、`discover`、`level` 留痕与损坏配置 fail closed 均有单测/验收覆盖；既有 strict 行为与旧测试全部保持通过；双语文档与 ADR 0003 更新。
 - **M5 出口**：`docs/requirements.md` 第 6 节验收用例 28 通过；`standard` 阻断内置内部产物路径、显式 allow 放行、`advisory` 仅提示；提交邮箱检查在历史审计与 pre-push 生效且脱敏；`next_steps` 在文本与 JSON 中正确输出；双语文档与 ADR 0004 更新。
 - **M6 出口**：`docs/requirements.md` 第 6 节验收用例 29 通过；`gitwarden guide --json` 成功解析 mock 响应并输出建议；静态预检阻断时不发起模型请求；AI 禁用/缺 Key/非法响应错误可操作；双语文档与 ADR 0005 更新。
+- **M7 出口**：`status --json` / `doctor --json` 与公开 Agent 入口可用（验收用例 30–31 通过）；PyPI 构建与发布 workflow 就绪；双语 README、ADR 0006 与 CHANGELOG 更新。
 
 ### 8.2 明确不做（Out of Scope）
 

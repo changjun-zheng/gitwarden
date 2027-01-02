@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Requirements §4.19, ADR `docs/adr/0005-ai-open-source-guide.md`, bilingual README guide sections, and acceptance test 29.
 - `gitwarden status --json` and `gitwarden doctor --json`: stable machine-readable reports with `schema_version: 1`, structured status/doctor fields, exit-code semantics, and unchanged human-readable defaults.
 - Requirements §4.1/§4.4/§4.5/§6, bilingual README command docs, and acceptance test 30 for status/doctor JSON output.
+- Agent-first public entry points: `skills/gitwarden/SKILL.md` (install/run steps, safe workflow, JSON/exit-code contract, safety rules), `llms.txt`, and `docs/for-agents.md`; bilingual README AI Agent Quickstart and copy-paste prompts.
+- `.gitwarden.toml` explicitly allows the new public agent entry files while local `AGENTS.md` / `CLAUDE.md` stay ignored; ADR `docs/adr/0006-agent-first-packaging.md`, requirements §4.20, development-process M7, and acceptance test 31.
 
 ## [0.2.0] - 2027-01-02
 

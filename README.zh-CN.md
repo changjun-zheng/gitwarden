@@ -58,6 +58,24 @@ gitwarden uninstall
 
 退出码：`0` 通过；`1` 发现违规或检查失败；`2` 用法或环境错误。
 
+## AI Agent 快速开始
+
+GitWarden 可以被 AI Coding Agent 直接拉取、安装和使用，不需要用户手动下载配置：
+
+- **[skills/gitwarden/SKILL.md](skills/gitwarden/SKILL.md)** —— 可直接加载的 Agent Skill，包含工作流与安全红线。
+- **[docs/for-agents.md](docs/for-agents.md)** —— 安装步骤、harness 说明与可复制提示词。
+- **[llms.txt](llms.txt)** —— 面向 LLM 的紧凑项目索引。
+
+无需克隆即可运行（需要 Python 3.11+、Git 与 `uv`）：
+
+```bash
+uvx --from git+https://github.com/changjun-zheng/gitwarden.git gitwarden --help
+```
+
+可直接复制给 Agent 的提示词：
+
+> 克隆或拉取 GitWarden，阅读 `skills/gitwarden/SKILL.md`，然后用 `gitwarden status --json`、`gitwarden doctor --json` 和 `gitwarden audit --local --history --json` 检查当前仓库。使用脱敏值解释阻断项并提出具体修复方案。不要使用 `--no-verify`，不要降低策略等级，不要打印密钥。
+
 ## AI 开源引导
 
 在开源前运行 `gitwarden guide`（需要在 `.gitwarden.toml` 中设置 `[ai] enabled = true` 并配置模型与 API Key）：
@@ -280,6 +298,8 @@ uv run gitwarden --help
 - [ADR 0003：用户级策略等级、本地覆盖与只读仓库发现](docs/adr/0003-policy-levels-and-discovery.md)
 - [ADR 0004：内置产物守卫、提交邮箱检查与审计修复指引](docs/adr/0004-standard-artifact-guard-and-commit-privacy.md)
 - [ADR 0005：AI 开源边界引导](docs/adr/0005-ai-open-source-guide.md)
+- [ADR 0006：Agent-first 打包与公开入口](docs/adr/0006-agent-first-packaging.md)
+- [面向 AI Agent 的使用说明](docs/for-agents.md)
 
 ## 许可证
 

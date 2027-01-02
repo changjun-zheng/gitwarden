@@ -1,0 +1,41 @@
+# GitWarden
+
+> Public-boundary guardrails for open-source repositories and AI coding agents.
+
+GitWarden is a Python 3.11+ CLI with zero third-party runtime dependencies. It gives people and AI agents a local hard gate before `git commit` and `git push`: path allowlists, privacy and secret scanning, commit email checks, pre-push test commands, optional AI review, and history auditing.
+
+## Start here
+
+- [Agent Skill](https://github.com/changjun-zheng/gitwarden/blob/main/skills/gitwarden/SKILL.md): ready-to-load workflow, commands, and safety rules for AI agents.
+- [For AI agents](https://github.com/changjun-zheng/gitwarden/blob/main/docs/for-agents.md): installation, harness usage, and copy-paste prompts.
+- [README](https://github.com/changjun-zheng/gitwarden/blob/main/README.md): full English documentation.
+- [中文 README](https://github.com/changjun-zheng/gitwarden/blob/main/README.zh-CN.md): 中文文档。
+- [Requirements](https://github.com/changjun-zheng/gitwarden/blob/main/docs/requirements.md): product scope and acceptance criteria.
+
+## Quick start
+
+Run without cloning (requires Python 3.11+, Git, and `uv`):
+
+```bash
+uvx --from git+https://github.com/changjun-zheng/gitwarden.git gitwarden --help
+```
+
+Inside a repository:
+
+```bash
+gitwarden status --json
+gitwarden doctor --json
+gitwarden init --local --yes
+gitwarden audit --local --history --json
+```
+
+Exit codes: `0` pass, `1` violations or failed checks, `2` usage or environment error.
+
+## Safety rules for agents
+
+- Never use `--no-verify` or `GITWARDEN_BYPASS` unless the user explicitly requests it.
+- Never lower the policy level or edit rules to hide findings without explicit user instruction and a recorded `--reason`.
+- Never print full secrets, tokens, or personal identifiers; findings are masked.
+- Never write API keys into repository config; use environment variables or the user-level key file.
+- Rotate or revoke leaked credentials before any history rewrite; history rewriting needs explicit user approval.
+- Local hooks are bypassable; server-side protections remain necessary for team enforcement.
