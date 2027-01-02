@@ -1,7 +1,7 @@
 # GitWarden 开发流程与协作规范
 
 > 适用对象：个人开发者（Owner）+ AI Coding Agent 工具（Codex、Claude Code、豆包等）
-> 版本：v1.0（2027-01-01）
+> 版本：v1.1（2027-01-02）
 > 关联文档：`docs/requirements.md`（需求基线）、`AGENTS.md`（Agent 本地指令，不提交）
 
 ---
@@ -16,7 +16,7 @@
 2. **自动化门禁优先**：能用 Git 钩子、CI、分支保护检查的，不靠自觉；检查失败默认阻断（fail closed）。
 3. **小步快跑、可回滚**：小 Issue、短分支、小提交、Squash 合并，`main` 始终可发布。
 4. **公开边界最优先**：仓库永远按公开状态对待，任何秘密、个人标识符、本机路径、内部文档都不得进入 Git 历史。
-5. **先定范围再写代码**：MVP 范围之外的需求一律先评审入文档，不静默扩张。
+5. **先定范围再写代码**：`docs/requirements.md` 范围之外的需求一律先评审入文档，不静默扩张。
 
 ---
 
@@ -65,7 +65,7 @@
   - 类型：`type:feat` / `type:fix` / `type:docs` / `type:test` / `type:refactor` / `type:chore` / `type:ci`
   - 模块：`area:cli` / `area:policy` / `area:scanner` / `area:hooks` / `area:git` / `area:audit` / `area:docs`
   - 优先级：`priority:p0` / `priority:p1` / `priority:p2`
-  - 里程碑：`milestone:M0` / `milestone:M1`
+  - 里程碑：按 GitHub 仓库当前配置的 Milestone 填写，不固定写死编号
 
 ### 4.2 分支策略（Trunk-Based）
 
@@ -87,7 +87,7 @@
 
 ### 4.4 本地质量门禁
 
-M0 骨架建立后，本地固定执行（不得跳过）：
+本地固定执行（不得跳过）：
 
 ```bash
 uv sync                                # 安装开发依赖（ruff、pytest）
@@ -96,7 +96,7 @@ uv run ruff format --check .           # 格式检查
 uv run pytest -q                       # 全部测试
 ```
 
-- 从 M1 完成起，GitWarden 仓库自身安装 GitWarden 钩子（dogfooding），提交与推送自动受检。
+- 仓库自身已安装 GitWarden 钩子（dogfooding），提交与推送自动受检。
 - **禁止**使用 `--no-verify` 跳过检查；禁止为通过检查而删除测试、放宽规则或关闭 lint。修问题，不绕门禁。
 
 ### 4.5 自审与评审（「双人规则」的个人版）
@@ -122,10 +122,9 @@ uv run pytest -q                       # 全部测试
   - 测试与验证（贴命令结果、对应验收用例）
   - 风险与回滚
   - 自审清单勾选
-- CI 必需检查（required checks）：
-  - `lint`：ruff check + format check
-  - `test`：pytest（Windows / macOS / Linux × Python 3.11–3.13 矩阵）
-  - `audit`（M1 完成后加入）：`gitwarden audit --local`
+- CI 必需检查（required checks，以 `.github/workflows/ci.yml` 为准）：
+  - `lint`：ruff check + format check + GitWarden 自检审计（`gitwarden init --local --yes && gitwarden audit --local --history`）
+  - `test`：pytest（Windows / macOS / Linux × Python 3.11–3.13 矩阵，`test-matrix` 全部通过后由 `test` 汇总）
 - 合并策略：**Squash and merge**，合并后删除分支。
 - `main` 分支保护：要求 PR、要求上述状态检查通过、禁止 force push 与删除分支、`enforce_admins = true`；**不设置强制人工批准**（单人项目无法自我 approve，用自审 + 第二评审替代）。
 
@@ -232,7 +231,7 @@ LICENSE
 
 ## 7. AI Agent 协作机制
 
-- **入口文件**：`AGENTS.md`（本地，不提交）是所有 Agent 的统一指令入口；每个 Agent 开工前必须阅读 `docs/requirements.md`、本流程文档与 `AGENTS.md`。
+- **入口文件**：`AGENTS.md`（本地，不提交）是所有 Agent 的统一指令入口；每个 Agent 开工前先阅读 `AGENTS.md`，再按其阅读路由读取相关的 `docs/requirements.md`、本流程文档或 ADR 章节，不要求每次全文通读。
 - **同一门禁**：Agent 与人类遵守完全相同的分支、提交、测试与审核规则；Agent 无权跳过钩子或 CI。
 - **写操作互斥**：同一分支同一时间只允许一个写入方；并行任务使用独立分支 / worktree，由主控 Agent 统一收口。
 - **范围自律**：只改 Issue 涉及的文件；发现相邻问题另开 Issue 记录，不夹带私修。
@@ -242,7 +241,7 @@ LICENSE
   1. **公开性与隐私审查**：检查 diff、暂存区、待推送历史与最终文件树，确认无真实姓名/个人标识符、邮箱/手机号、内网 IP、本机绝对路径、密钥凭据、内部链接；
   2. **项目边界与文档审查**：只允许源代码、测试、样例、构建配置、LICENSE、README、CHANGELOG 与已确认公开的设计文档；内部背景资料、`AGENTS.md` 等 Agent 指令、实验脚本未经确认一律不得提交；
   3. **代码审核**：逻辑与边界、测试覆盖与回归、`ruff` 与 `pytest` 结果。
-  若敏感内容已进入历史：立即停止并清理历史（必要时重建仓库）。
+  若密钥、私人邮箱、内部文档等已经进入远端或历史：视为已泄露，立即停止继续推送并通知 Owner；**先轮换/吊销可能暴露的凭据，再处理历史**。历史重写、重建仓库、强制推送等破坏性操作必须先获得 Owner 明确同意，且永远不要 force push `main`。
 - **禁止事项清单**：
   - 禁止 `git commit --no-verify` / `git push --no-verify`（除 `GITWARDEN_BYPASS="原因"` 留痕绕过外）；
   - 禁止直接推送 `main`；
@@ -255,7 +254,9 @@ LICENSE
 
 ## 8. 开发范围（做什么 / 不做什么）
 
-### 8.1 MVP 范围内（P0）工作分解
+### 8.1 历史工作分解（M0–M6）
+
+> 以下为 M0–M6 的初始工作分解与依赖关系，用于追溯各模块的来源；M0–M6 均已完成，当前进展与能力以 `docs/requirements.md` §9 和 `CHANGELOG.md` 为准。
 
 | 编号 | 工作项 | 交付物 / 完成标准 | 依赖 |
 |---|---|---|---|
@@ -324,7 +325,7 @@ LICENSE
 
 **建议开发顺序**：`M0-1 → M0-2 / M0-3 → M0-4 / M0-5 → M1-1 与 M1-2 / M1-3 可并行 → M1-4 → M1-5 → M1-6 → M1-7 → M1-8 → M1-9 → M1-10 → M2-1 → M2-2 → M2-3 → M2-4 → M2-5 → M3-1 → M3-2 → M3-3 → M3-4 → M4-1 → M4-2 / M4-3 / M4-4 → M4-5 → M5-1 / M5-2 / M5-3 → M5-4 → M6-1 → M6-2 → M6-3 → M6-4`。
 
-**里程碑出口标准**：
+**历史里程碑出口标准（验收基线）**：
 
 - **M0 出口**：可编辑安装；`gitwarden --help` 正常；配置校验有测试；`doctor` 可用；CI 在 Windows / macOS / Linux 全绿。
 - **M1 出口**：`docs/requirements.md` 第 6 节 15 条验收用例全部通过（尽量自动化）；三平台钩子行为一致；dogfooding 生效；`v0.1.0` 发布。
@@ -334,9 +335,9 @@ LICENSE
 - **M5 出口**：`docs/requirements.md` 第 6 节验收用例 28 通过；`standard` 阻断内置内部产物路径、显式 allow 放行、`advisory` 仅提示；提交邮箱检查在历史审计与 pre-push 生效且脱敏；`next_steps` 在文本与 JSON 中正确输出；双语文档与 ADR 0004 更新。
 - **M6 出口**：`docs/requirements.md` 第 6 节验收用例 29 通过；`gitwarden guide --json` 成功解析 mock 响应并输出建议；静态预检阻断时不发起模型请求；AI 禁用/缺 Key/非法响应错误可操作；双语文档与 ADR 0005 更新。
 
-### 8.2 MVP 明确不做（Out of Scope）
+### 8.2 明确不做（Out of Scope）
 
-**留待后续阶段（已规划，不在 MVP 实现）**
+**留待后续阶段（已规划，不在当前范围实现）**
 
 - P1：GitHub Actions workflow 生成、Branch Protection / Rulesets 与 required checks 配置、secret scanning 与 push protection 开启、`audit --remote` 远端验证；
 - P2：跨环境安装脚本、`gitwarden fix` 与 `git-filter-repo` 历史清理集成、组织级策略与跨设备策略分发、GitHub App。
@@ -347,7 +348,7 @@ LICENSE
 - 不替代 SAST / 依赖漏洞扫描；
 - 不承诺防住拥有管理员权限且恶意绕过规则的人；
 - 不做 IDE 扩展、GUI 配置界面、SaaS 服务；
-- MVP 不发布 npm 包（仅预留空闲包名）；
+- 当前不发布 npm 包（仅预留空闲包名）；
 - 不提供中文 CLI 输出（文档双语的 README 即可）；
 - 不限制 AI Agent 正常编码，只限制公开边界与提交 / 推送门禁；
 - M2 的 AI 审查不做自动修复、多模型投票、Agent 工具调用、历史逐 commit 审查，也不新增第三方运行时依赖；
