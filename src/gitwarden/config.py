@@ -42,6 +42,7 @@ _PRIVACY_KEYS = frozenset(
         "identifiers_file",
         "block_emails",
         "block_local_paths",
+        "block_commit_emails",
         "allow_placeholder_users",
         "identifiers_allowlist",
         "emails_allowlist",
@@ -102,6 +103,7 @@ class PrivacyConfig:
     identifiers_file: str = DEFAULT_IDENTIFIERS_FILE
     block_emails: bool = True
     block_local_paths: bool = True
+    block_commit_emails: bool = True
     allow_placeholder_users: tuple[str, ...] = DEFAULT_PLACEHOLDER_USERS
     identifiers_allowlist: tuple[str, ...] = ()
     emails_allowlist: tuple[str, ...] = ()
@@ -366,6 +368,9 @@ def parse_config(data: Mapping[str, Any]) -> Config:
     block_local_paths = _expect_bool(
         privacy_data.get("block_local_paths", True), "privacy.block_local_paths"
     )
+    block_commit_emails = _expect_bool(
+        privacy_data.get("block_commit_emails", True), "privacy.block_commit_emails"
+    )
     placeholder_users = _expect_string_list(
         privacy_data.get("allow_placeholder_users", list(DEFAULT_PLACEHOLDER_USERS)),
         "privacy.allow_placeholder_users",
@@ -470,6 +475,7 @@ def parse_config(data: Mapping[str, Any]) -> Config:
             identifiers_file=identifiers_file,
             block_emails=block_emails,
             block_local_paths=block_local_paths,
+            block_commit_emails=block_commit_emails,
             allow_placeholder_users=placeholder_users,
             identifiers_allowlist=identifiers_allowlist,
             emails_allowlist=emails_allowlist,

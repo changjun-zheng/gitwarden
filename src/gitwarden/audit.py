@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from gitwarden import ai, bypass, engine, git, hooks, paths, policy, privacy, secrets
+from gitwarden import ai, boundary, bypass, engine, git, hooks, paths, policy, privacy, secrets
 from gitwarden.config import CONFIG_FILENAME, Config, ConfigError, load_repo_config
 from gitwarden.findings import (
     SEVERITY_ERROR,
@@ -43,6 +43,11 @@ class AuditReport:
         """CLI exit code semantics for this audit."""
         return 0 if self.ok else 1
 
+    @property
+    def next_steps(self) -> tuple[str, ...]:
+        """Actionable remediation guidance derived from the findings."""
+        return build_next_steps(self.findings)
+
     def summary(self) -> dict[str, Any]:
         """Return summary statistics for reports and JSON output."""
         counts = Counter(finding.severity for finding in self.findings)
@@ -66,8 +71,86 @@ class AuditReport:
             "exit_code": self.exit_code,
             "findings": [finding.to_dict() for finding in self.findings],
             "summary": self.summary(),
+            "next_steps": list(self.next_steps),
             "bypasses": [dict(entry) for entry in self.bypasses],
         }
+
+
+def build_next_steps(findings: tuple[Finding, ...] | list[Finding]) -> tuple[str, ...]:
+    """Build beginner-friendly remediation guidance from audit findings.
+
+    Args:
+        findings: Findings produced by an audit or review.
+
+    Returns:
+        Ordered, de-duplicated next-step sentences.
+    """
+    steps: list[str] = []
+
+    def add(step: str) -> None:
+        if step not in steps:
+            steps.append(step)
+
+    rules = [finding.rule for finding in findings]
+    if any(rule.startswith("secrets.") for rule in rules):
+        add(
+            "Rotate any exposed credential first, then remove it from the files and "
+            "rewrite Git history before pushing."
+        )
+    if any(
+        finding.rule in {"path.not-allowed", "path.internal-artifact"} and finding.commit
+        for finding in findings
+    ):
+        add(
+            "Disallowed or internal files exist in Git history: deleting them from the "
+            "current tree is not enough — rewrite history or rebuild the repository "
+            "before publishing."
+        )
+    if any(
+        finding.rule in {"path.not-allowed", "path.internal-artifact"} and not finding.commit
+        for finding in findings
+    ):
+        add(
+            "Move disallowed or internal files outside the repository, or add a narrow "
+            "[paths] allow rule if they are safe to publish."
+        )
+    if "privacy.commit-email" in rules:
+        add(
+            "Replace personal commit emails with a GitHub noreply address and rewrite "
+            "existing commits before publishing (for example with git filter-repo --mailmap)."
+        )
+    if any(
+        finding.rule.startswith("privacy.")
+        and finding.rule != "privacy.commit-email"
+        and finding.commit
+        for finding in findings
+    ):
+        add(
+            "Personal data exists in Git history: replace it with placeholders and rewrite "
+            "history before publishing."
+        )
+    if any(
+        finding.rule.startswith("privacy.")
+        and finding.rule not in {"privacy.commit-email", "privacy.identifiers-missing"}
+        and not finding.commit
+        for finding in findings
+    ):
+        add(
+            "Replace personal values with placeholders such as C:/Users/me/... and example "
+            "email addresses, then re-run 'gitwarden audit'."
+        )
+    if any(rule.startswith(("config.", "policy.")) for rule in rules):
+        add("Fix the configuration or policy error listed above, then re-run 'gitwarden audit'.")
+    if any(rule.startswith("install.") for rule in rules):
+        add("Run 'gitwarden init' (or 'gitwarden init --local') to repair hook installation.")
+    if "ai.review-failed" in rules:
+        add("Check [ai] configuration, API key, and network access, then re-run the check.")
+    if "ai.review" in rules:
+        add(
+            "Review the AI findings above carefully; AI review can miss or misclassify "
+            "issues and does not replace the static checks."
+        )
+    return tuple(steps)
 
 
 def format_report(report: AuditReport) -> str:
@@ -86,22 +169,11 @@ def format_report(report: AuditReport) -> str:
         + ("passed" if report.ok else "blocked")
         + f" (exit {report.exit_code})"
     )
+    steps = report.next_steps
+    if steps:
+        lines.append("Next steps:")
+        lines.extend(f"  - {step}" for step in steps)
     return "\n".join(lines)
-
-
-def _path_findings(policy: paths.PathPolicy, candidates: list[str]) -> list[Finding]:
-    return [
-        Finding(
-            rule="path.not-allowed",
-            severity=SEVERITY_ERROR,
-            path=path,
-            message=(
-                f'path "{path}" is not allowed by [paths] allow — move it, remove it, '
-                "or add an allow rule"
-            ),
-        )
-        for path in policy.disallowed(candidates)
-    ]
 
 
 def _audit_local(
@@ -111,7 +183,11 @@ def _audit_local(
     tracked = git.tracked_paths(repo)
     if level == "strict":
         path_policy = paths.PathPolicy.from_patterns(config.paths.allow)
-        scan_findings.extend(_path_findings(path_policy, tracked))
+        scan_findings.extend(boundary.path_policy_findings(path_policy, tracked))
+    elif level in {"standard", "advisory"}:
+        scan_findings.extend(
+            boundary.internal_artifact_findings(tracked, allow_patterns=config.paths.allow)
+        )
 
     worktree_files = git.read_worktree_files(repo, tracked)
     identifiers = engine.load_identifiers_with_findings(config, scan_findings)
@@ -188,23 +264,32 @@ def _audit_history(repo: Path, config: Config, *, level: str = "strict") -> list
     path_policy = paths.PathPolicy.from_patterns(config.paths.allow)
     for commit in git.all_commits(repo):
         changes = git.changed_paths(repo, commit)
+        candidates = [change.path for change in changes]
         deleted = [change.path for change in changes if change.status == "D"]
         if level == "strict":
-            for path in path_policy.disallowed(
-                [change.path for change in changes], deleted=deleted
-            ):
-                scan_findings.append(
-                    Finding(
-                        rule="path.not-allowed",
-                        severity=SEVERITY_ERROR,
-                        path=path,
-                        commit=commit,
-                        message=(
-                            f'path "{path}" is not allowed by [paths] allow — remove it from '
-                            "history or rewrite history before publishing"
-                        ),
-                    )
+            scan_findings.extend(
+                boundary.path_policy_findings(
+                    path_policy, candidates, deleted=deleted, commit=commit
                 )
+            )
+        elif level in {"standard", "advisory"}:
+            scan_findings.extend(
+                boundary.internal_artifact_findings(
+                    candidates,
+                    allow_patterns=config.paths.allow,
+                    deleted=deleted,
+                    commit=commit,
+                )
+            )
+        identity = git.commit_identity(repo, commit)
+        scan_findings.extend(
+            privacy.scan_commit_identities(
+                commit,
+                identity.author_email,
+                identity.committer_email,
+                config.privacy,
+            )
+        )
         for added in git.added_lines(repo, commit):
             for finding in engine.scan_added_line(added, config, identifiers):
                 scan_findings.append(

@@ -17,13 +17,13 @@ GitWarden 把仓库卫生规则变成可执行、可验证的硬门禁：路径�
 ## 功能
 
 - **`gitwarden init`** —— 扫描已跟踪文件并剔除内置内部产物（`openspec/`、`AGENTS.md`、`CLAUDE.md`、`.cursor/`、`.idea/`、`*.iml`）后生成 `.gitwarden.toml`，创建词表模板、写入启动器，并安装全局（默认）或仓库级（`--local`）钩子；原钩子会被链式调用，pre-push 的 stdin 也会完整传递。
-- **`gitwarden audit`** —— 本地审计（`--local`）检查跟踪路径、文件内容、钩子安装状态与绕过记录；历史审计（`--history`）扫描所有 commit 的变更路径与新增行；`--json` 输出稳定的机器可读结构。启用 `[ai]` 后，`--local` 在静态检查通过后追加 AI 审查。
+- **`gitwarden audit`** —— 本地审计（`--local`）检查跟踪路径、文件内容、钩子安装状态与绕过记录；历史审计（`--history`）扫描所有 commit 的变更路径、提交作者/提交者邮箱与新增行；`--json` 输出稳定的机器可读结构（含 `next_steps` 修复建议），文本输出末尾包含 `Next steps:` 提示。启用 `[ai]` 后，`--local` 在静态检查通过后追加 AI 审查。
 - **`gitwarden status`** —— 展示配置合法性、当前生效的策略等级与来源、最近等级变更、钩子安装方式、启动器状态、词表文件、gitleaks 可用性、AI 审查就绪状态（不显示 Key 值）与最近绕过记录。
 - **`gitwarden doctor`** —— 检查 Python、Git、POSIX shell（Windows 为 Git Bash）、配置、策略解析、词表文件、AI 审查本地就绪状态、启动器解释器、已安装钩子文件与可选 gitleaks；不发起网络请求。
 - **`gitwarden discover`** —— 只读扫描目录树（默认用户主目录）中的 Git 仓库，报告生效等级/来源、配置合法性、钩子覆盖情况与仓库本地 `core.hooksPath` 覆盖；支持 `--max-depth` 和 `--json`。
 - **`gitwarden level`** —— 查看当前生效等级与来源，或设置本机仓库覆盖（`strict` / `standard` / `advisory` / `off`），必须通过 `--reason` 说明原因并写入 `~/.config/gitwarden/levels.log`。
 - **`gitwarden uninstall`** —— 移除 GitWarden 钩子与启动器，恢复安装前的 `core.hooksPath`，保留配置与词表文件。
-- **扫描能力** —— 路径白名单、个人标识符词表、邮箱、本机用户路径、内置密钥模式（私钥块、GitHub Token、`sk-` API Key、AWS Access Key）以及可选 gitleaks 集成（`auto` / `required` / `off`）；报告中的敏感命中值会脱敏。
+- **扫描能力** —— 路径白名单、个人标识符词表、邮箱、提交作者/提交者邮箱、本机用户路径、内置密钥模式（私钥块、GitHub Token、`sk-` API Key、AWS Access Key）以及可选 gitleaks 集成（`auto` / `required` / `off`）；报告中的敏感命中值会脱敏。
 - **可选 AI 审查** —— 支持配置兼容 OpenAI 或 Anthropic 协议的端点、自定义 `base_url`、模型名与 API Key 来源；启用后在 `pre-commit`、`pre-push`、`audit --local` 中于静态检查通过后自动执行第二层审查；默认 blocking-on-error 与 fail closed，可切换 advisory 模式；支持内置审查模板、仓库内自定义提示词文件与项目特定审查要求。
 - **显式绕过** —— `GITWARDEN_BYPASS="原因" git commit`（或 push）会跳过 GitWarden 检查并向 `.git/gitwarden/bypass.log` 追加一行 JSON 记录，`audit` 可查看；空原因无效。
 
@@ -80,6 +80,7 @@ block_identifiers = true
 identifiers_file = "~/.config/gitwarden/identifiers.txt"
 block_emails = true
 block_local_paths = true
+block_commit_emails = true
 allow_placeholder_users = ["me", "user", "username", "yourname"]
 # 可选的精确值例外：
 identifiers_allowlist = []
@@ -114,7 +115,7 @@ fail_closed = true
 
 - 仓库根目录存在 `.gitwarden.toml`，或存在用户级默认策略 `~/.config/gitwarden/policy.toml` 时，仓库受保护；两者都没有时未配置仓库直接放行，但原有钩子仍会被链式执行。
 - 优先级：本机仓库覆盖（`~/.config/gitwarden/overrides.toml`，由 `gitwarden level` 管理）> 仓库 `.gitwarden.toml` > 用户级默认策略。
-- `pre-commit` 检查暂存路径与内容；`pre-push` 检查待推送 commit 的路径、新增行、最终文件树，并 fail closed 执行 `[checks] pre_push`。`standard` / `advisory` 下钩子只扫描新增行，跳过路径白名单、gitleaks 与 pre-push 命令，详见下文。
+- `pre-commit` 检查暂存路径与内容；`pre-push` 检查待推送 commit 的路径、新增行、提交邮箱、最终文件树，并 fail closed 执行 `[checks] pre_push`。`standard` / `advisory` 下钩子只扫描新增行并跳过完整路径白名单、gitleaks 与 pre-push 命令，但仍执行内置内部产物路径守卫（`AGENTS.md`、`CLAUDE.md`、`openspec/`、`.cursor/`、`.idea/`、`*.iml`）；`standard` 还会阻断个人提交邮箱。详见下文。
 - 个人标识符词表一行一条（忽略 `#` 注释与空行）；词表文件缺失时默认阻断提交，除非 `block_identifiers = false`。
 - API Key 不允许写入 `.gitwarden.toml`（`api_key` 会作为未知键被拒绝）；请使用环境变量或用户级 Key 文件。
 
@@ -131,11 +132,15 @@ level = "standard"   # standard / advisory / off（strict 需要仓库级白名�
 | 等级 | 钩子行为 |
 |---|---|
 | `strict` | 默认值，完整公开边界门禁：路径白名单、隐私、密钥（含可选 gitleaks）、`[checks] pre_push` 与 AI 审查均按配置阻断。 |
-| `standard` | 仅 `secrets.*` 与 Git 基础设施错误阻断；隐私、路径、AI 等错误降级为带 `[standard]` 前缀的 warning。钩子只扫描新增行，跳过路径白名单、gitleaks 与 pre-push 命令。 |
+| `standard` | 阻断 `secrets.*`、Git 基础设施错误、内置内部产物路径（`path.internal-artifact`）与个人提交邮箱（`privacy.commit-email`）；其余隐私、路径、AI 等错误降级为带 `[standard]` 前缀的 warning。钩子扫描新增行与内置内部产物路径，跳过完整路径白名单、gitleaks 与 pre-push 命令。 |
 | `advisory` | 所有扫描 error 降级为带 `[advisory]` 前缀的 warning，永不阻断。钩子只扫描新增行，跳过路径白名单、gitleaks 与 pre-push 命令。 |
 | `off` | 完全跳过 GitWarden 检查；仓库原有钩子仍会被链式执行。 |
 
 `policy.toml` 不存在时，没有 `.gitwarden.toml` 的仓库保持不受保护（向后兼容）。用户策略或覆盖文件非法时 fail closed。
+
+提交邮箱检查允许 GitHub noreply 地址、RFC 2606 占位域名（`example.com`/`example.org`/`example.net`、`.invalid`、`.test`、`.example`）以及 `privacy.emails_allowlist`；个人邮箱会以脱敏形式报告为 `privacy.commit-email`。如确需公开维护者邮箱可加入 `emails_allowlist`，或设置 `block_commit_emails = false`。该检查只读取本地 Git 元数据，不重写历史，也不验证 GitHub 账号绑定关系。
+
+`audit` 发现问题时可查看文本末尾的 `Next steps:`（JSON 中为 `next_steps`）：它会告诉你是移动文件、轮换密钥、更换提交邮箱，还是重写历史；GitWarden 不会自动改写历史。
 
 只读查看本机仓库覆盖情况：
 

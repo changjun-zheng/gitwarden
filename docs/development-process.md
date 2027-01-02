@@ -304,7 +304,16 @@ LICENSE
 | M4-4 | `gitwarden discover` 仓库发现 | 只读扫描目录树、默认主目录、深度限制、跳过重型目录/符号链接、检测本地 `core.hooksPath` 覆盖；人类可读与 `--json` 输出 | M4-1 |
 | M4-5 | 测试与文档 | 单测与验收用例 24–27 覆盖等级语义、优先级、发现、留痕与 fail closed；requirements §4.15–4.18、ADR 0003、双语 README、CHANGELOG | M4-2~M4-4 |
 
-**建议开发顺序**：`M0-1 → M0-2 / M0-3 → M0-4 / M0-5 → M1-1 与 M1-2 / M1-3 可并行 → M1-4 → M1-5 → M1-6 → M1-7 → M1-8 → M1-9 → M1-10 → M2-1 → M2-2 → M2-3 → M2-4 → M2-5 → M3-1 → M3-2 → M3-3 → M3-4 → M4-1 → M4-2 / M4-3 / M4-4 → M4-5`。
+**M5 新手公开边界守卫补强（2027-01-02 新增）**：
+
+| 编号 | 工作项 | 交付物 / 完成标准 | 依赖 |
+|---|---|---|---|
+| M5-1 | 内置内部产物路径守卫 | `boundary.py` 统一内置排除清单；`standard` 及以上阻断 `path.internal-artifact`，显式 allow 可放行，`advisory` 仅提示；钩子与审计接入 | M4-1, M1-7, M1-8 |
+| M5-2 | 提交邮箱检查 | `privacy.block_commit_emails` 配置、`privacy.commit-email` 规则；`audit --history` 与 pre-push 扫描作者/提交者邮箱，允许 noreply/占位域名/allowlist 并脱敏；`init` 生成配置 | M0-3, M1-2 |
+| M5-3 | 新手修复指引 | `audit` 文本与 JSON 增加 `next_steps`，覆盖当前文件、历史残留、密钥轮换、提交邮箱等修复建议 | M1-8 |
+| M5-4 | 测试与文档 | 单测与验收用例 28 覆盖等级阻断、邮箱检测、修复指引；requirements §4.3/§4.8/§4.15、ADR 0004、双语 README、CHANGELOG | M5-1~M5-3 |
+
+**建议开发顺序**：`M0-1 → M0-2 / M0-3 → M0-4 / M0-5 → M1-1 与 M1-2 / M1-3 可并行 → M1-4 → M1-5 → M1-6 → M1-7 → M1-8 → M1-9 → M1-10 → M2-1 → M2-2 → M2-3 → M2-4 → M2-5 → M3-1 → M3-2 → M3-3 → M3-4 → M4-1 → M4-2 / M4-3 / M4-4 → M4-5 → M5-1 / M5-2 / M5-3 → M5-4`。
 
 **里程碑出口标准**：
 
@@ -313,6 +322,7 @@ LICENSE
 - **M2 出口**：`docs/requirements.md` 第 6 节验收用例 16–20 通过（mock HTTP，不访问真实模型）；`status` / `doctor` 正确展示 AI 状态且不泄露 Key；双语文档与 ADR 更新；`v0.2.0` 发布。
 - **M3 出口**：`docs/requirements.md` 第 6 节验收用例 21–23 通过（mock HTTP，不访问真实模型）；模板/自定义提示词/错误路径测试覆盖；`status` / `doctor` 展示新配置且不泄露提示词内容或 Key；双语文档与 ADR 0002 更新。
 - **M4 出口**：`docs/requirements.md` 第 6 节验收用例 24–27 通过；四等级语义、优先级、`discover`、`level` 留痕与损坏配置 fail closed 均有单测/验收覆盖；既有 strict 行为与旧测试全部保持通过；双语文档与 ADR 0003 更新。
+- **M5 出口**：`docs/requirements.md` 第 6 节验收用例 28 通过；`standard` 阻断内置内部产物路径、显式 allow 放行、`advisory` 仅提示；提交邮箱检查在历史审计与 pre-push 生效且脱敏；`next_steps` 在文本与 JSON 中正确输出；双语文档与 ADR 0004 更新。
 
 ### 8.2 MVP 明确不做（Out of Scope）
 
@@ -332,7 +342,8 @@ LICENSE
 - 不限制 AI Agent 正常编码，只限制公开边界与提交 / 推送门禁；
 - M2 的 AI 审查不做自动修复、多模型投票、Agent 工具调用、历史逐 commit 审查，也不新增第三方运行时依赖；
 - M3 的提示词自定义不提供变量插值、远程提示词下载、每 commit diff 审查，且不能移除固定安全/JSON 输出契约；
-- M4 的仓库发现不自动给仓库写配置、不覆盖仓库本地 `core.hooksPath`、不处理嵌套子模块；用户级策略不提供远程同步、组织级策略或防篡改能力。
+- M4 的仓库发现不自动给仓库写配置、不覆盖仓库本地 `core.hooksPath`、不处理嵌套子模块；用户级策略不提供远程同步、组织级策略或防篡改能力；
+- M5 的修复指引不自动改写历史或删库；提交邮箱检查只读本地 Git 元数据，不访问 GitHub 账户验证邮箱绑定关系（仅按 noreply / 占位域名 / allowlist 判断）。
 
 ### 8.3 范围变更控制
 

@@ -17,13 +17,13 @@ GitWarden turns repository hygiene rules into hard, verifiable gates: path allow
 ## Features
 
 - **`gitwarden init`** — generate `.gitwarden.toml` from tracked files after excluding built-in internal artifacts (`openspec/`, `AGENTS.md`, `CLAUDE.md`, `.cursor/`, `.idea/`, `*.iml`), create the identifiers template, write a launcher, and install hooks globally (default) or with `--local`. Existing hooks are chained and receive pre-push stdin correctly.
-- **`gitwarden audit`** — audit tracked paths, file content, hook installation, and bypass records (`--local`), scan every commit's changed paths and added lines (`--history`), and emit stable machine-readable output (`--json`). With `[ai] enabled = true`, `--local` also runs AI review after static checks pass.
+- **`gitwarden audit`** — audit tracked paths, file content, hook installation, and bypass records (`--local`), scan every commit's changed paths, author/committer emails, and added lines (`--history`), and emit stable machine-readable output (`--json`, including `next_steps` remediation guidance). Text output ends with a `Next steps:` block. With `[ai] enabled = true`, `--local` also runs AI review after static checks pass.
 - **`gitwarden status`** — show configuration validity, effective policy level and source, recent level changes, hook installation mode, launcher state, identifiers file, gitleaks availability, AI review readiness (without revealing key values), and recent bypass records.
 - **`gitwarden doctor`** — check Python, Git, POSIX shell (Git Bash on Windows), config, policy resolution, identifiers file, launcher interpreter, installed hook files, optional gitleaks, and local AI review readiness (no network request).
 - **`gitwarden discover`** — scan a directory tree (the user home directory by default) for Git repositories without modifying anything, reporting effective policy level/source, config validity, hook coverage, and repository-local `core.hooksPath` overrides. Supports `--max-depth` and `--json`.
 - **`gitwarden level`** — show the effective policy level and source, or set a local per-repository override (`strict` / `standard` / `advisory` / `off`) with a required `--reason` recorded in `~/.config/gitwarden/levels.log`.
 - **`gitwarden uninstall`** — remove GitWarden hooks and launcher, restore the previous `core.hooksPath`, and keep your config and identifiers file untouched.
-- **Scanners** — path allowlist, personal identifiers list, email addresses, local user paths, built-in secret patterns (private keys, GitHub tokens, `sk-` API keys, AWS access keys), and optional gitleaks integration (`auto` / `required` / `off`). Matched sensitive values are masked in reports.
+- **Scanners** — path allowlist, personal identifiers list, email addresses, commit author/committer emails, local user paths, built-in secret patterns (private keys, GitHub tokens, `sk-` API keys, AWS access keys), and optional gitleaks integration (`auto` / `required` / `off`). Matched sensitive values are masked in reports.
 - **Optional AI review** — configure an OpenAI-compatible or Anthropic-compatible endpoint, custom `base_url`, model, and API key source. When enabled, AI review runs as a second layer after static checks pass in `pre-commit`, `pre-push`, and `audit --local`. Defaults to blocking-on-error with fail-closed behavior; `advisory` mode is available. Built-in review templates, a repository-relative custom prompt file, and project-specific review requirements are supported.
 - **Explicit bypass** — `GITWARDEN_BYPASS="reason" git commit` (or `git push`) skips GitWarden checks and appends a JSON Lines record to `.git/gitwarden/bypass.log`, which `audit` reports. An empty reason never bypasses anything.
 
@@ -80,6 +80,7 @@ block_identifiers = true
 identifiers_file = "~/.config/gitwarden/identifiers.txt"
 block_emails = true
 block_local_paths = true
+block_commit_emails = true
 allow_placeholder_users = ["me", "user", "username", "yourname"]
 # Optional exact-value exceptions:
 identifiers_allowlist = []
@@ -114,7 +115,7 @@ fail_closed = true
 
 - A repository is protected when `.gitwarden.toml` exists at its root, or when a user-level default policy exists at `~/.config/gitwarden/policy.toml`. Without either, it passes through untouched while existing hooks are still chained.
 - Precedence: local per-repository override (`~/.config/gitwarden/overrides.toml`, managed by `gitwarden level`) > repository `.gitwarden.toml` > user-level default policy.
-- `pre-commit` checks staged paths and content. `pre-push` checks pushed commit paths, added lines, the final pushed tree, and runs `[checks] pre_push` fail closed. Under `standard` / `advisory`, hooks scan added lines only and skip path allowlists, gitleaks, and pre-push commands; see below.
+- `pre-commit` checks staged paths and content. `pre-push` checks pushed commit paths, added lines, commit emails, the final pushed tree, and runs `[checks] pre_push` fail closed. Under `standard` / `advisory`, hooks scan added lines only and skip the full path allowlist, gitleaks, and pre-push commands; both levels still enforce the built-in internal-artifact path guard (`AGENTS.md`, `CLAUDE.md`, `openspec/`, `.cursor/`, `.idea/`, `*.iml`), and `standard` also blocks personal commit emails. See below.
 - The personal identifiers file is one entry per line (`#` comments and blank lines ignored). A missing file blocks commits unless `block_identifiers = false`.
 - API keys must never be placed in `.gitwarden.toml` (`api_key` is rejected as an unknown key). Use an environment variable or the per-user key file.
 
@@ -131,11 +132,15 @@ level = "standard"   # standard / advisory / off (strict requires a repository a
 | Level | Hook behavior |
 |---|---|
 | `strict` | Default. Full public-boundary gate: allowlist, privacy, secrets (including optional gitleaks), `[checks] pre_push`, and AI review as configured. |
-| `standard` | Blocks only `secrets.*` findings and Git infrastructure errors. Privacy, path, AI, and other errors become warnings prefixed `[standard]`. Hooks scan added lines only; path allowlist, gitleaks, and pre-push commands are skipped. |
+| `standard` | Blocks `secrets.*`, Git infrastructure errors, built-in internal-artifact paths (`path.internal-artifact`), and personal commit emails (`privacy.commit-email`). Other privacy, path, AI, and errors become warnings prefixed `[standard]`. Hooks scan added lines and built-in internal artifacts only; the full path allowlist, gitleaks, and pre-push commands are skipped. |
 | `advisory` | All scan errors become warnings prefixed `[advisory]` and never block. Hooks scan added lines only; path allowlist, gitleaks, and pre-push commands are skipped. |
 | `off` | Skip GitWarden checks entirely; existing hooks are still chained. |
 
 If `policy.toml` is absent, repositories without `.gitwarden.toml` remain unprotected (backward compatible). Invalid user policy or override files fail closed.
+
+Commit email checks allow GitHub noreply addresses, RFC 2606 placeholder domains (`example.com`/`example.org`/`example.net`, `.invalid`, `.test`, `.example`), and `privacy.emails_allowlist`. Personal addresses are reported masked as `privacy.commit-email`; add intentional maintainer addresses to `emails_allowlist` or set `block_commit_emails = false`. The check inspects local Git metadata only and does not rewrite history or verify GitHub account email linkage.
+
+When `audit` reports findings, read the `Next steps:` block (or `next_steps` in JSON). It tells you whether files must be moved, credentials rotated, commit emails replaced, or history rewritten; GitWarden never rewrites history for you.
 
 Discover repositories and inspect their effective coverage without changing anything:
 
