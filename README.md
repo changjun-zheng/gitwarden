@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/changjun-zheng/gitwarden/actions/workflows/ci.yml/badge.svg)](https://github.com/changjun-zheng/gitwarden/actions/workflows/ci.yml)
 
+**English** | [简体中文](README.zh-CN.md)
+
 **Public-boundary guardrails for open-source repositories and AI coding agents.**
 
 GitWarden turns repository hygiene rules into hard, verifiable gates: path allowlists, personal-identifier and secret scanning, pre-push test checks, and an audit command that verifies both the working tree and the full Git history.
@@ -275,6 +277,9 @@ Project documentation:
 - [Development process](docs/development-process.md)
 - [ADR 0001: Optional AI review](docs/adr/0001-optional-ai-review.md)
 - [ADR 0002: AI review templates and custom prompts](docs/adr/0002-ai-review-templates.md)
+- [ADR 0003: User-level policy levels, local overrides, and repository discovery](docs/adr/0003-policy-levels-and-discovery.md)
+- [ADR 0004: Built-in artifact guard, commit email checks, and audit next steps](docs/adr/0004-standard-artifact-guard-and-commit-privacy.md)
+- [ADR 0005: AI open-source boundary guide](docs/adr/0005-ai-open-source-guide.md)
 
 ## License
 
