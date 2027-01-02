@@ -1,4 +1,4 @@
-# GitWarden 需求文档（MVP · P0 本地硬门禁 + M2/M3/M4/M5）
+# GitWarden 需求文档（MVP · P0 本地硬门禁 + M2/M3/M4/M5/M6）
 
 > 项目名：**GitWarden**（命令名 / PyPI 包名 / npm 包名均为 `gitwarden`）
 > 中文定位语：**公开仓库的守门人**（公开仓库警戒线）
@@ -88,6 +88,12 @@ MVP 明确**不包含**（见第 7 节）：CI workflow 生成、GitHub 分支�
 - `audit` 的文本与 JSON 输出新增 `next_steps`，按 findings 给出适合新手的下一步修复建议（区分当前文件与历史残留、密钥先轮换、历史重写指引）；
 - 不自动改写历史或执行删除，历史清理仍由用户确认后执行。
 
+**M6 AI 开源引导（2027-01-02 新增，AI 第二层增强）**：
+
+- 新增 `gitwarden guide [--json]` 命令：先执行静态隐私/密钥预检（路径白名单不作为前置阻断），通过后调用用户 `[ai]` 配置的兼容 OpenAI/Anthropic 模型；
+- AI 结合项目快照与模型对同类开源项目的知识，输出项目理解、2–4 个相似开源项目、典型公开结构、逐路径公开建议（`public` / `review` / `keep-local`）与 README 建议；
+- 不实时搜索或抓取 GitHub 外部仓库，不自动改文件或生成文档；与审查模板/`prompt_file` 独立，使用固定 guide 提示词与 JSON 契约。
+
 ---
 
 ## 2. 术语
@@ -124,6 +130,7 @@ MVP 明确**不包含**（见第 7 节）：CI workflow 生成、GitHub 分支�
 |---|---|---|
 | `gitwarden init` | 初始化当前仓库：生成配置、安装钩子、创建词表模板、写入启动器 | `--local`：仅安装仓库级钩子；默认全局安装 |
 | `gitwarden audit` | 审计当前仓库：文件树、本地钩子、历史、绕过记录 | `--local`、`--history`、`--json` |
+| `gitwarden guide` | 调用 AI 分析项目并给出开源公开边界建议 | `--json` |
 | `gitwarden status` | 查看当前保护状态 | 无 |
 | `gitwarden doctor` | 检查运行依赖与安装完整性 | 无 |
 | `gitwarden discover` | 只读扫描目录树中的 Git 仓库及其保护覆盖情况 | `[PATH]`、`--max-depth`、`--json` |
@@ -409,6 +416,24 @@ MVP 明确**不包含**（见第 7 节）：CI workflow 生成、GitHub 分支�
 - `gitwarden status` 展示当前策略与来源、最近等级变更原因；`gitwarden audit` 在 `off` 等级下返回 `policy.disabled`。
 - 该命令供用户或 AI Agent 在用户明确要求“不要用/降低约束”时直接调用；本地钩子不是防篡改机制，`--no-verify` 或手工修改配置仍可绕过，但命令变更会留下本地日志。
 
+### 4.19 `gitwarden guide`（M6，AI 开源引导）
+
+- 命令：`gitwarden guide [--json]`，在仓库根目录执行，使用仓库 `.gitwarden.toml` 的 `[ai]` 配置；`[ai] enabled` 未开启、模型/API Key 缺失、配置非法或用户覆盖为 `off` 时返回失败（exit 1）并提示如何处理。
+- 执行流程：
+  1. 读取当前已跟踪的文本快照；
+  2. 先运行静态隐私/密钥/必需工具预检（复用 `scan_snapshot`）；存在阻断性隐私或密钥发现（含词表缺失、`gitleaks = "required"` 缺失）时不发起模型请求，输出 `blocked_by` 与修复建议（exit 1）；
+  3. 路径白名单发现（`path.*`）**不阻断** guide，因为判断这些路径是否应该公开正是 guide 的目的；
+  4. 通过预检后调用 AI，使用固定的 guide 系统提示词（不可信数据提示 + 项目理解/相似项目对比/输出契约），不使用审查模板或 `prompt_file`，也不输出 API Key。
+- AI 输出 JSON 固定结构：
+  - `summary`（字符串，必填）：用 2–4 句话说明项目做什么；
+  - `similar_projects`（字符串数组）：2–4 个模型已知的相似开源项目及它们通常公开哪些内容，不声称实时抓取 GitHub；
+  - `typical_public_layout`（字符串数组）：同类项目常见公开布局；
+  - `suggestions`（对象数组）：`path`、`recommendation`（`public` / `review` / `keep-local`）、`reason`、`action`；最多 30 条；
+  - `readme_suggestions`（字符串数组）：README 改进建议。
+- 输出：文本模式输出 `GitWarden guide:`，包含 `Project summary:`、`Similar open-source projects:`、`Typical public layout:`、`Public-boundary suggestions:`（每条 `[recommendation] path — reason (action: ...)`）与 `README suggestions:`；`--json` 输出稳定结构 `{"schema_version":1,"command":"guide","ok":bool,"blocked_by":[...],"summary":...,"similar_projects":...,"typical_public_layout":...,"suggestions":...,"readme_suggestions":...}`。
+- 退出码：`0` 成功；`1` 静态预检阻断或 AI/配置失败；`2` 不在 Git 仓库等用法错误。AI 输出非法 JSON、缺少 `summary` 或 `suggestions` 时返回失败。
+- 安全约束：快照受 `max_input_bytes` 限制，响应解析后按长度与条数上限截断；模型返回内容只作为建议展示，不自动执行、不修改文件、不进入阻断 findings。
+
 ---
 
 ## 5. 配置文件规范（`.gitwarden.toml`）
@@ -532,6 +557,7 @@ fail_closed = true
 26. `gitwarden discover [PATH] --json` 能发现嵌套 Git 仓库，跳过 `node_modules` / `.venv` 等目录，遵守 `--max-depth`，不跟随符号链接；报告每个仓库的等级、来源、配置合法性与钩子状态，并将本地 `core.hooksPath` 覆盖（如 `scripts/git-hooks`）标记为未受保护；`--json` 输出合法且稳定的结构。
 27. 用户策略或覆盖文件非法（如 `policy.toml` 中 `level = "bogus"`、未知键、非法 TOML）时，未配置仓库的 `pre-commit` / `git commit` fail closed 并返回阻断错误；`audit` 产生 `policy.invalid` 或 `config.invalid` 阻断项；`strict` 在用户默认策略或没有 `.gitwarden.toml` 的本机覆盖中不生效并报可操作错误。
 28. 用户级 `standard` 策略下，未配置仓库提交 `AGENTS.md` 被 `path.internal-artifact` 阻断，`advisory` 下只提示不阻断，显式 `[paths] allow` 可放行；历史提交使用非 noreply/占位邮箱时 `audit --history` 与 `pre-push` 产生脱敏的 `privacy.commit-email` 阻断项；`audit --json` 包含 `next_steps`，文本报告输出 `Next steps:` 且历史残留与密钥泄露的修复指引正确。
+29. `gitwarden guide --json` 在 `[ai] enabled = true` 且静态预检通过时，将项目快照发送给 mock 模型端点并解析输出项目摘要、相似开源项目、典型公开布局、`public`/`review`/`keep-local` 建议与 README 建议（exit 0）；路径白名单中的 `docs/` 不阻断 guide；静态预检发现阻断性隐私/密钥时返回 `ok=false`、`blocked_by` 非空且不发起模型请求（exit 1）；API Key 不出现在输出或请求正文中。
 
 ---
 
@@ -547,6 +573,7 @@ fail_closed = true
 - AI 审查不自动修改文件、不自动修复、不调用工具或访问其他网络资源，不做多模型投票、对话式追问或逐历史 commit 审查；AI 可能漏报或误报，用户需自行选择可信端点并保留静态门禁与人工复核。
 - AI 审查提示词自定义不提供变量插值、远程提示词下载、每 commit diff 审查或移除固定安全/JSON 输出契约的能力；提示词效果仍受模型能力影响，可能存在误报或漏报。
 - AI 审查不保证兼容全部厂商私有扩展；仅承诺 OpenAI `/chat/completions` 与 Anthropic `/v1/messages` 的基础文本请求/响应格式，额外字段或自定义鉴权由用户在 `base_url` 兼容网关侧处理。
+- `gitwarden guide` 不实时搜索或抓取 GitHub 或其他外部仓库，仅基于模型已有通用知识做相似项目对比；不自动生成 README/配置文件、不自动改文件、不做多轮对话；AI 建议可能过时或误判，用户需结合项目实际决定公开范围。
 - 仓库发现默认只读：不自动给每个仓库写入 `.gitwarden.toml`，不自动修改仓库本地 `core.hooksPath`，也不处理子模块/嵌套仓库（遇到已识别仓库即停止向下扫描）。
 - 用户级策略仅作用于当前机器和当前用户；不提供远程下发、组织级策略、跨设备同步或防篡改保护。`gitwarden level` 的日志仅用于本机留痕，不能阻止有命令权限的用户或 AI Agent 手工改配置或使用 `--no-verify`。
 
@@ -622,6 +649,14 @@ fail_closed = true
 - 测试覆盖 standard/advisory/显式放行、历史与 pre-push 邮箱检测、`next_steps` 与验收用例 28；
 - 文档更新（requirements、ADR 0004、双语 README、CHANGELOG）。
 
+### M6：AI 开源引导 `gitwarden guide`（2027-01-02 新增）
+
+- 新增 `guide.py`：静态隐私/密钥预检（忽略路径白名单阻断）、固定 guide 提示词与 JSON 契约、输出解析与条数/长度限制；
+- `ai.complete_prompt` 公共调用供 guide 复用 OpenAI/Anthropic 兼容客户端与 Key 管理；
+- 新增 `gitwarden guide [--json]` 命令与文本/JSON 输出，退出码 `0/1/2` 语义；
+- 测试覆盖成功路径、静态预检不联网、AI 禁用/缺 Key/非法响应、文本与 JSON 输出、验收用例 29；
+- 文档更新（requirements §4.19、ADR 0005、双语 README、CHANGELOG）。
+
 ### 后续阶段（非 MVP）
 
 - **P1**：生成 GitHub Actions workflow、配置分支保护/rulesets 与 required checks、开启 secret scanning + push protection、`audit --remote` 远端验证。
@@ -671,3 +706,5 @@ fail_closed = true
 | M5 内置路径守卫 | `standard` 及以上阻断未显式放行的内置内部产物路径（`AGENTS.md`、`CLAUDE.md`、`openspec/`、`.cursor/`、`.idea/`、`*.iml`）；完整 `[paths] allow` 仍由 `strict` 执行；`advisory` 只提示 |
 | M5 提交邮箱检查 | 新增 `privacy.block_commit_emails = true`；扫描历史与 pre-push 作者/提交者邮箱，允许 GitHub noreply、RFC 2606 占位域名与 `emails_allowlist`；规则 `privacy.commit-email` 在 `standard` 保持阻断，输出脱敏 |
 | M5 修复指引 | `audit` 文本与 JSON 增加 `next_steps`；只给出手动修复建议，不自动改历史、不删仓库 |
+| M6 guide 定位 | 新增 `gitwarden guide [--json]`：静态隐私/密钥预检通过后调用 `[ai]` 配置的模型，输出项目理解、相似开源项目对比、典型公开结构、逐路径 `public`/`review`/`keep-local` 建议与 README 建议；路径白名单不阻断 guide |
+| M6 guide 参考来源 | 仅使用模型已有通用知识对比相似开源项目，不实时抓取 GitHub；与审查模板/`prompt_file` 独立，使用固定 guide 提示词与 JSON 契约；返回建议不自动执行 |

@@ -479,12 +479,29 @@ def _extract_anthropic_text(data: Any) -> str:
     return "".join(texts)
 
 
-def _complete(
-    settings: ResolvedAISettings, snapshot: str, system_prompt: str = SYSTEM_PROMPT
+def complete_prompt(
+    settings: ResolvedAISettings,
+    *,
+    system_prompt: str,
+    user_prompt: str,
+    max_tokens: int = 2048,
 ) -> str:
+    """Send one system/user prompt pair to the configured provider.
+
+    Args:
+        settings: Resolved provider settings including the API key.
+        system_prompt: System instructions for the model.
+        user_prompt: User message containing untrusted repository content.
+        max_tokens: Anthropic ``max_tokens`` value; ignored for OpenAI-compatible APIs.
+
+    Returns:
+        The model's text response.
+
+    Raises:
+        AIError: If no API key is available or the provider request fails.
+    """
     if not settings.api_key:
         raise AIError("no API key available")
-    prompt = _user_prompt(snapshot)
     url = _endpoint(settings.provider, settings.base_url)
     if settings.provider == "openai":
         headers = {"Authorization": f"Bearer {settings.api_key}"}
@@ -492,7 +509,7 @@ def _complete(
             "model": settings.model,
             "messages": [
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": prompt},
+                {"role": "user", "content": user_prompt},
             ],
         }
         data = _post_json(url, headers, payload, settings.timeout_seconds)
@@ -504,12 +521,22 @@ def _complete(
     }
     payload = {
         "model": settings.model,
-        "max_tokens": 2048,
+        "max_tokens": max_tokens,
         "system": system_prompt,
-        "messages": [{"role": "user", "content": prompt}],
+        "messages": [{"role": "user", "content": user_prompt}],
     }
     data = _post_json(url, headers, payload, settings.timeout_seconds)
     return _extract_anthropic_text(data)
+
+
+def _complete(
+    settings: ResolvedAISettings, snapshot: str, system_prompt: str = SYSTEM_PROMPT
+) -> str:
+    return complete_prompt(
+        settings,
+        system_prompt=system_prompt,
+        user_prompt=_user_prompt(snapshot),
+    )
 
 
 def _strip_json_fence(text: str) -> str:
