@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- AI review templates selectable via `[ai] template`: `public-boundary` (default), `privacy`, `security`, and `code-quality`.
+- Optional custom prompt file via `[ai] prompt_file` (repository-relative UTF-8, max 32 KiB) that replaces the template task instructions while preserving the fixed untrusted-data and JSON output contract; path traversal, symlink escape, empty, oversize, and invalid files fail closed before any model request.
+- Optional project-specific review requirements via `[ai] extra_instructions` (max 4000 characters) appended after the template or custom prompt.
+- `gitwarden status` and `gitwarden doctor` report the selected template, prompt file, and whether extra instructions are configured without printing prompt contents or keys; `doctor` validates the prompt file locally without network access.
+- `gitwarden init` generated configuration includes the new `[ai]` fields with safe defaults.
+- Requirements §4.14, ADR `docs/adr/0002-ai-review-templates.md`, bilingual README examples, and acceptance tests 21–23.
+
 ## [0.2.0] - 2027-01-02
 
 ### Added

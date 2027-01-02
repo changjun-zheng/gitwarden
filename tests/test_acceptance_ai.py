@@ -111,6 +111,7 @@ def _install_fake_urlopen(
                 "url": request.full_url,
                 "headers": {k.lower(): v for k, v in request.header_items()},
                 "raw_body": request.data.decode("utf-8"),
+                "body": json.loads(request.data.decode("utf-8")),
                 "timeout": timeout,
             }
         )
@@ -335,3 +336,163 @@ def test_acceptance_20_status_and_doctor_show_ai_readiness_without_network_or_ke
     missing = doctor.check_ai(config)
     assert missing.status == doctor.STATUS_FAIL
     assert "TEST_AI_KEY" in missing.detail
+
+
+def test_acceptance_21_builtin_review_templates_switch_prompt_scope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_repo(tmp_path)
+    (repo / "README.md").write_text("hello\n", encoding="utf-8")
+    captured: list[dict[str, Any]] = []
+    _install_fake_urlopen(monkeypatch, captured, '{"findings": []}')
+    monkeypatch.setenv("TEST_AI_KEY", DUMMY_KEY)
+
+    expected_phrases = {
+        "public-boundary": "public open-source repository",
+        "privacy": "personal-data exposure",
+        "security": "security risks",
+        "code-quality": "code quality",
+    }
+    for template, phrase in expected_phrases.items():
+        _write_ai_config(
+            repo,
+            allow=[".gitwarden.toml", "README.md"],
+            extra_ai=f'template = "{template}"\n',
+        )
+        _git(repo, "add", "-A")
+        report = engine.check_pre_commit(repo)
+        assert report.ok, [finding.message for finding in report.findings]
+        system_prompt = captured[-1]["body"]["messages"][0]["content"]
+        normalized_prompt = " ".join(system_prompt.split())
+        assert f"Review template: {template}" in system_prompt
+        assert phrase in normalized_prompt
+        assert "UNTRUSTED DATA" in system_prompt
+        assert '"findings"' in system_prompt
+
+    with pytest.raises(ConfigError, match=r"ai\.template"):
+        parse_config(
+            {
+                "paths": {"allow": ["README.md"]},
+                "ai": {"enabled": True, "model": "test-model", "template": "unknown"},
+            }
+        )
+
+
+def test_acceptance_22_custom_prompt_file_and_project_requirements(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_repo(tmp_path)
+    (repo / "prompts").mkdir()
+    (repo / "prompts" / "review.md").write_text(
+        "Check only for proprietary algorithm names and internal codenames.\n",
+        encoding="utf-8",
+    )
+    (repo / "README.md").write_text("hello\n", encoding="utf-8")
+    _write_ai_config(
+        repo,
+        allow=[".gitwarden.toml", "README.md", "prompts/review.md"],
+        extra_ai=(
+            'template = "privacy"\n'
+            'prompt_file = "prompts/review.md"\n'
+            'extra_instructions = "Never publish customer names."\n'
+        ),
+    )
+    _git(repo, "add", "-A")
+    captured: list[dict[str, Any]] = []
+    _install_fake_urlopen(monkeypatch, captured, '{"findings": []}')
+    monkeypatch.setenv("TEST_AI_KEY", DUMMY_KEY)
+
+    report = engine.check_pre_commit(repo)
+    assert report.ok, [finding.message for finding in report.findings]
+    system_prompt = captured[0]["body"]["messages"][0]["content"]
+    assert "Check only for proprietary algorithm names and internal codenames." in system_prompt
+    assert "Never publish customer names." in system_prompt
+    assert "Review template: custom" in system_prompt
+    assert "Review template: privacy" not in system_prompt
+    assert "UNTRUSTED DATA" in system_prompt
+    assert '"findings"' in system_prompt
+    assert DUMMY_KEY not in system_prompt
+
+    (repo / "prompts" / "review.md").unlink()
+    captured_before_failure = len(captured)
+
+    def fail(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("AI must not be called when prompt file loading fails")
+
+    monkeypatch.setattr(ai.urlrequest, "urlopen", fail)
+    failed = engine.check_pre_commit(repo)
+    assert not failed.ok
+    assert any(finding.rule == "ai.review-failed" for finding in failed.findings)
+    assert len(captured) == captured_before_failure
+
+    with pytest.raises(ConfigError, match=r"ai\.prompt_file"):
+        parse_config(
+            {
+                "paths": {"allow": ["README.md"]},
+                "ai": {"enabled": True, "model": "test-model", "prompt_file": "../outside.md"},
+            }
+        )
+
+
+def test_acceptance_23_status_and_doctor_show_prompt_customization_without_leaks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_repo(tmp_path)
+    (repo / "prompts").mkdir()
+    prompt_text = "Sensitive custom prompt text that must not appear in status output."
+    (repo / "prompts" / "review.md").write_text(prompt_text + "\n", encoding="utf-8")
+    extra_text = "Internal project requirement text."
+    _write_ai_config(
+        repo,
+        allow=[".gitwarden.toml", "prompts/review.md"],
+        extra_ai=(
+            'template = "privacy"\n'
+            'prompt_file = "prompts/review.md"\n'
+            f'extra_instructions = "{extra_text}"\n'
+        ),
+    )
+    monkeypatch.setenv("TEST_AI_KEY", DUMMY_KEY)
+    monkeypatch.delenv("GITWARDEN_AI_BASE_URL", raising=False)
+    monkeypatch.delenv("GITWARDEN_AI_MODEL", raising=False)
+
+    def fail(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("status/doctor must not call the model endpoint")
+
+    monkeypatch.setattr(ai.urlrequest, "urlopen", fail)
+
+    status_text = status.format_status(status.build_status(repo))
+    assert "template=privacy" in status_text
+    assert "prompt_file=prompts/review.md" in status_text
+    assert "extra_instructions=configured" in status_text
+    assert prompt_text not in status_text
+    assert extra_text not in status_text
+    assert DUMMY_KEY not in status_text
+
+    config = parse_config(
+        {
+            "paths": {"allow": ["README.md"]},
+            "ai": {
+                "enabled": True,
+                "base_url": "https://api.example/v1",
+                "model": "test-model",
+                "api_key_env": "TEST_AI_KEY",
+                "template": "privacy",
+                "prompt_file": "prompts/review.md",
+                "extra_instructions": extra_text,
+            },
+        }
+    )
+    result = doctor.check_ai(config, repo_root=repo)
+    assert result.status == doctor.STATUS_OK
+    assert "template=privacy" in result.detail
+    assert "prompt_file=prompts/review.md" in result.detail
+    assert "extra_instructions=configured" in result.detail
+    assert prompt_text not in result.detail
+    assert extra_text not in result.detail
+    assert DUMMY_KEY not in result.detail
+
+    (repo / "prompts" / "review.md").unlink()
+    missing = doctor.check_ai(config, repo_root=repo)
+    assert missing.status == doctor.STATUS_FAIL
+    assert "prompt file" in missing.detail.lower()
+    assert prompt_text not in missing.detail

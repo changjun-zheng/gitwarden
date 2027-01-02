@@ -125,7 +125,7 @@ def _audit_local(repo: Path, config: Config) -> tuple[list[Finding], list[dict[s
             )
     findings.extend(secrets.run_gitleaks_snapshot(worktree_files, config.secrets))
     if config.ai.enabled and worktree_files and not any(finding.blocking for finding in findings):
-        findings.extend(ai.review_snapshot(worktree_files, config))
+        findings.extend(ai.review_snapshot(worktree_files, config, repo_root=repo))
 
     install = hooks.inspect_install(repo)
     if install.mode == "none":

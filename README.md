@@ -6,7 +6,7 @@
 
 GitWarden turns repository hygiene rules into hard, verifiable gates: path allowlists, personal-identifier and secret scanning, pre-push test checks, and an audit command that verifies both the working tree and the full Git history.
 
-> **Status:** v0.2.0 — local guard MVP plus optional AI public-boundary review. Zero third-party runtime dependencies (Python 3.11+ standard library only). PyPI publishing is not done yet; run from source for now.
+> **Status:** v0.2.0 — local guard MVP plus optional AI public-boundary review; AI review templates, custom prompt files, and project requirements are on main for the next release. Zero third-party runtime dependencies (Python 3.11+ standard library only). PyPI publishing is not done yet; run from source for now.
 
 ## Why GitWarden
 
@@ -14,7 +14,7 @@ GitWarden turns repository hygiene rules into hard, verifiable gates: path allow
 - Deleting files does not clean Git history, and local hooks can be skipped with `--no-verify`.
 - GitWarden makes the public boundary a hard gate: policy as code in `.gitwarden.toml`, enforced by Git hooks, and verifiable with `gitwarden audit`.
 
-## Features (v0.2.0)
+## Features
 
 - **`gitwarden init`** — generate `.gitwarden.toml` from tracked files after excluding built-in internal artifacts (`openspec/`, `AGENTS.md`, `CLAUDE.md`, `.cursor/`, `.idea/`, `*.iml`), create the identifiers template, write a launcher, and install hooks globally (default) or with `--local`. Existing hooks are chained and receive pre-push stdin correctly.
 - **`gitwarden audit`** — audit tracked paths, file content, hook installation, and bypass records (`--local`), scan every commit's changed paths and added lines (`--history`), and emit stable machine-readable output (`--json`). With `[ai] enabled = true`, `--local` also runs AI review after static checks pass.
@@ -22,7 +22,7 @@ GitWarden turns repository hygiene rules into hard, verifiable gates: path allow
 - **`gitwarden doctor`** — check Python, Git, POSIX shell (Git Bash on Windows), config, identifiers file, launcher interpreter, installed hook files, optional gitleaks, and local AI review readiness (no network request).
 - **`gitwarden uninstall`** — remove GitWarden hooks and launcher, restore the previous `core.hooksPath`, and keep your config and identifiers file untouched.
 - **Scanners** — path allowlist, personal identifiers list, email addresses, local user paths, built-in secret patterns (private keys, GitHub tokens, `sk-` API keys, AWS access keys), and optional gitleaks integration (`auto` / `required` / `off`). Matched sensitive values are masked in reports.
-- **Optional AI review** — configure an OpenAI-compatible or Anthropic-compatible endpoint, custom `base_url`, model, and API key source. When enabled, AI review runs as a second layer after static checks pass in `pre-commit`, `pre-push`, and `audit --local`. Defaults to blocking-on-error with fail-closed behavior; `advisory` mode is available.
+- **Optional AI review** — configure an OpenAI-compatible or Anthropic-compatible endpoint, custom `base_url`, model, and API key source. When enabled, AI review runs as a second layer after static checks pass in `pre-commit`, `pre-push`, and `audit --local`. Defaults to blocking-on-error with fail-closed behavior; `advisory` mode is available. Built-in review templates, a repository-relative custom prompt file, and project-specific review requirements are supported.
 - **Explicit bypass** — `GITWARDEN_BYPASS="reason" git commit` (or `git push`) skips GitWarden checks and appends a JSON Lines record to `.git/gitwarden/bypass.log`, which `audit` reports. An empty reason never bypasses anything.
 
 ## Quick start
@@ -96,6 +96,9 @@ base_url = ""                       # empty = provider default; env GITWARDEN_AI
 model = ""                          # required when enabled; env GITWARDEN_AI_MODEL overrides
 api_key_env = "GITWARDEN_AI_API_KEY"
 mode = "blocking"                   # "blocking" or "advisory"
+template = "public-boundary"        # public-boundary / privacy / security / code-quality
+prompt_file = ""                    # optional repo-relative UTF-8 prompt file (<= 32 KiB)
+extra_instructions = ""             # optional project-specific requirements (<= 4000 chars)
 timeout_seconds = 60
 max_input_bytes = 120000
 fail_closed = true
@@ -153,13 +156,40 @@ Protocol and behavior notes:
 - **Failures:** missing key, timeout, HTTP error, or invalid response produce `ai.review-failed`; this blocks when `fail_closed = true` (default) and is a warning when false.
 - **Data boundary:** the text snapshot is sorted, skips binary files, is clipped to `max_input_bytes` with a truncation marker, and is sent to the endpoint you configure. The prompt treats repository content as untrusted data to reduce prompt-injection risk. Enable it only with an endpoint you trust for your repository content.
 
+### Review templates, custom prompts, and project requirements
+
+Select a template or add repository-specific rules under `[ai]`:
+
+```toml
+[ai]
+enabled = true
+provider = "openai"
+base_url = "https://api.example.com/v1"
+model = "your-model"
+template = "privacy"                          # privacy-only review
+# template = "security"                       # security-focused review
+# template = "code-quality"                   # code quality suggestions (try mode = "advisory")
+# template = "public-boundary"                # default: full public-boundary review
+prompt_file = "prompts/review.md"             # optional repo-relative path; replaces template task
+extra_instructions = """
+Never publish customer names or internal roadmap details.
+Prefer reporting concrete file/line evidence.
+"""
+```
+
+- **Built-in templates:** `public-boundary` (default full public-boundary review), `privacy` (privacy and personal-data exposure only), `security` (security risks only, e.g. hardcoded credentials, injection, unsafe execution), and `code-quality` (code quality and correctness suggestions only).
+- **Custom prompt file:** `prompt_file` must be a repository-relative path, UTF-8, non-empty, and at most 32 KiB before trimming; absolute paths, drive paths, `~`, `..`, and symlink escapes are rejected. When set, its content replaces the selected template's task instructions.
+- **Project-specific requirements:** `extra_instructions` is a single string (up to 4000 characters) appended after the template or custom prompt; use it for rules such as forbidden customer names or internal roadmap topics.
+- **Prompt layering:** the fixed safety and JSON output contract is always retained (untrusted-data marking, JSON `findings` shape, no full secret echo, max 20 findings); then comes the task description (`prompt_file` or `template`); then `extra_instructions` is appended.
+- **Failures and diagnostics:** a missing, unreadable, non-UTF-8, empty, oversize, or escaping prompt file produces `ai.review-failed`, follows `fail_closed`, and makes no model request; `status`/`doctor` show the template name, file path, and whether `extra_instructions` is configured without printing prompt contents or keys. `doctor` validates the prompt file locally without network access.
+
 ## Limitations and non-goals
 
 - `--no-verify` bypasses local hooks and GitWarden cannot intercept it locally; server-side protection (GitHub branch protection, push protection, CI workflow generation) is a future stage.
 - `audit --history` only reports historical issues; it does not rewrite history. If sensitive content has entered history, stop publishing and clean history before pushing.
 - GitWarden does not replace SAST, dependency scanning, or secret rotation; if a real secret was committed, rotate it immediately.
 - AI review can miss or misclassify issues and does not modify code, fix findings, call tools, or guarantee compatibility with vendor-specific private extensions. Static checks, test gates, and human review remain necessary.
-- Only local P0 guardrails plus optional AI review are in scope for v0.2.0.
+- v0.2.0 ships local P0 guardrails plus optional AI review; main also includes AI review templates, custom prompt files, and project requirements (unreleased).
 
 ## Development
 
@@ -178,6 +208,7 @@ Project documentation:
 - [Requirements](docs/requirements.md)
 - [Development process](docs/development-process.md)
 - [ADR 0001: Optional AI review](docs/adr/0001-optional-ai-review.md)
+- [ADR 0002: AI review templates and custom prompts](docs/adr/0002-ai-review-templates.md)
 
 ## License
 

@@ -6,7 +6,7 @@
 
 GitWarden 把仓库卫生规则变成可执行、可验证的硬门禁：路径白名单、个人标识符与密钥扫描、推送前测试门禁，以及同时覆盖当前文件树与完整 Git 历史的审计命令。
 
-> **状态：** v0.2.0 —— 本地守卫 MVP + 可选 AI 公开边界审查。零第三方运行时依赖（仅 Python 3.11+ 标准库）。暂未发布到 PyPI，请从源码运行。
+> **状态：** v0.2.0 —— 本地守卫 MVP + 可选 AI 公开边界审查；AI 审查模板、自定义提示词与项目要求已合入 main（待下个版本发布）。零第三方运行时依赖（仅 Python 3.11+ 标准库）。暂未发布到 PyPI，请从源码运行。
 
 ## 为什么需要 GitWarden
 
@@ -14,7 +14,7 @@ GitWarden 把仓库卫生规则变成可执行、可验证的硬门禁：路径�
 - 删除文件清不掉 Git 历史，本地钩子也可以被 `--no-verify` 跳过。
 - GitWarden 把公开边界做成硬门禁：策略写在版本化的 `.gitwarden.toml` 里，由 Git 钩子强制执行，并可用 `gitwarden audit` 验证。
 
-## 功能（v0.2.0）
+## 功能
 
 - **`gitwarden init`** —— 扫描已跟踪文件并剔除内置内部产物（`openspec/`、`AGENTS.md`、`CLAUDE.md`、`.cursor/`、`.idea/`、`*.iml`）后生成 `.gitwarden.toml`，创建词表模板、写入启动器，并安装全局（默认）或仓库级（`--local`）钩子；原钩子会被链式调用，pre-push 的 stdin 也会完整传递。
 - **`gitwarden audit`** —— 本地审计（`--local`）检查跟踪路径、文件内容、钩子安装状态与绕过记录；历史审计（`--history`）扫描所有 commit 的变更路径与新增行；`--json` 输出稳定的机器可读结构。启用 `[ai]` 后，`--local` 在静态检查通过后追加 AI 审查。
@@ -22,7 +22,7 @@ GitWarden 把仓库卫生规则变成可执行、可验证的硬门禁：路径�
 - **`gitwarden doctor`** —— 检查 Python、Git、POSIX shell（Windows 为 Git Bash）、配置、词表文件、AI 审查本地就绪状态、启动器解释器、已安装钩子文件与可选 gitleaks；不发起网络请求。
 - **`gitwarden uninstall`** —— 移除 GitWarden 钩子与启动器，恢复安装前的 `core.hooksPath`，保留配置与词表文件。
 - **扫描能力** —— 路径白名单、个人标识符词表、邮箱、本机用户路径、内置密钥模式（私钥块、GitHub Token、`sk-` API Key、AWS Access Key）以及可选 gitleaks 集成（`auto` / `required` / `off`）；报告中的敏感命中值会脱敏。
-- **可选 AI 审查** —— 支持配置兼容 OpenAI 或 Anthropic 协议的端点、自定义 `base_url`、模型名与 API Key 来源；启用后在 `pre-commit`、`pre-push`、`audit --local` 中于静态检查通过后自动执行第二层审查；默认 blocking-on-error 与 fail closed，可切换 advisory 模式。
+- **可选 AI 审查** —— 支持配置兼容 OpenAI 或 Anthropic 协议的端点、自定义 `base_url`、模型名与 API Key 来源；启用后在 `pre-commit`、`pre-push`、`audit --local` 中于静态检查通过后自动执行第二层审查；默认 blocking-on-error 与 fail closed，可切换 advisory 模式；支持内置审查模板、仓库内自定义提示词文件与项目特定审查要求。
 - **显式绕过** —— `GITWARDEN_BYPASS="原因" git commit`（或 push）会跳过 GitWarden 检查并向 `.git/gitwarden/bypass.log` 追加一行 JSON 记录，`audit` 可查看；空原因无效。
 
 ## 快速开始
@@ -96,6 +96,9 @@ base_url = ""                       # 留空使用 provider 默认地址；环�
 model = ""                          # 启用时必填；环境变量 GITWARDEN_AI_MODEL 可覆盖
 api_key_env = "GITWARDEN_AI_API_KEY"
 mode = "blocking"                   # "blocking" 或 "advisory"
+template = "public-boundary"        # public-boundary / privacy / security / code-quality
+prompt_file = ""                    # 可选：仓库内相对路径的 UTF-8 提示词文件（<= 32 KiB）
+extra_instructions = ""             # 可选：项目特定审查要求（<= 4000 字符）
 timeout_seconds = 60
 max_input_bytes = 120000
 fail_closed = true
@@ -153,13 +156,40 @@ uv run gitwarden audit --local              # 先静态检查，启用后追加 
 - **失败处理：** 缺少 Key、超时、HTTP 错误或响应非法会产生 `ai.review-failed`；`fail_closed = true`（默认）时阻断，`false` 时降级为 warning。
 - **数据边界：** 发送给所配置端点的文本快照按路径排序、跳过二进制文件、受 `max_input_bytes` 限制并带截断标记；系统提示把仓库内容视为不可信数据以降低提示注入风险。请仅在信任该端点处理仓库内容时启用。
 
+### 审查模板、自定义提示词与项目要求
+
+在 `[ai]` 中选择模板或添加项目规则：
+
+```toml
+[ai]
+enabled = true
+provider = "openai"
+base_url = "https://api.example.com/v1"
+model = "your-model"
+template = "privacy"                          # 仅检查隐私
+# template = "security"                       # 仅检查安全
+# template = "code-quality"                   # 代码质量建议（可配 mode = "advisory"）
+# template = "public-boundary"                # 默认：公开边界全面检查
+prompt_file = "prompts/review.md"             # 可选：仓库内相对路径；设置后替代模板任务说明
+extra_instructions = """
+Never publish customer names or internal roadmap details.
+Prefer reporting concrete file/line evidence.
+"""
+```
+
+- **内置模板**：`public-boundary`（默认，公开边界全面检查）、`privacy`（仅隐私与个人数据暴露）、`security`（仅安全风险，如硬编码凭据、注入、危险执行等）、`code-quality`（仅代码质量与正确性建议）。
+- **自定义提示词文件**：`prompt_file` 必须是仓库根目录内的相对路径，UTF-8 编码、非空、原始大小不超过 32 KiB；禁止绝对路径、盘符路径、`~`、`..` 与符号链接逃逸。设置后替代所选模板的任务说明。
+- **项目特定要求**：`extra_instructions` 为单个字符串（最多 4000 字符），在模板或自定义提示词之后追加，适合写“禁止出现客户名/内部路线图”等仓库专属规则。
+- **提示词分层**：固定安全与 JSON 输出契约始终保留（快照标记为不可信数据、只输出 `findings` JSON、不完整回显密钥、最多 20 条）；随后是任务说明（`prompt_file` 或 `template`）；最后追加 `extra_instructions`。
+- **失败与诊断**：提示词文件缺失、不可读、非 UTF-8、空文件、超限或路径越界会产生 `ai.review-failed`，遵循 `fail_closed`，且不会发起模型请求；`status`/`doctor` 仅显示模板名、文件路径与 `extra_instructions` 是否配置（不输出提示词内容或 Key），`doctor` 本地校验提示词文件而不访问网络。
+
 ## 边界与非目标
 
 - `--no-verify` 可以跳过本地钩子，GitWarden 无法在本地拦截；服务端保护（GitHub 分支保护、push protection、CI workflow 生成）属于后续阶段。
 - `audit --history` 只报告历史问题，不自动重写历史；如果敏感内容已进入历史，应立即停止推送并在发布前清理历史。
 - GitWarden 不替代 SAST、依赖漏洞扫描或密钥轮换；如果真实密钥已被提交，请立即轮换。
 - AI 审查可能漏报或误报，不会修改代码、自动修复、调用工具，也不保证兼容厂商私有扩展；静态检查、测试门禁与人工复核仍不可替代。
-- 当前 v0.2.0 覆盖本地 P0 门禁与可选 AI 审查。
+- 当前 v0.2.0 已发布本地 P0 门禁与可选 AI 审查；main 另包含 AI 审查模板、自定义提示词与项目要求（未发布）。
 
 ## 开发
 
@@ -178,6 +208,7 @@ uv run gitwarden --help
 - [需求文档](docs/requirements.md)
 - [开发流程与协作规范](docs/development-process.md)
 - [ADR 0001：可选 AI 审查](docs/adr/0001-optional-ai-review.md)
+- [ADR 0002：AI 审查模板与自定义提示词](docs/adr/0002-ai-review-templates.md)
 
 ## 许可证
 
