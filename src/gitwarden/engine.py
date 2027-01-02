@@ -8,8 +8,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from gitwarden import ai, git, paths, privacy, secrets
-from gitwarden.config import CONFIG_FILENAME, Config, load_repo_config
+from gitwarden import ai, git, paths, policy, privacy, secrets
+from gitwarden.config import Config
 from gitwarden.findings import SEVERITY_ERROR, Finding
 
 BINARY_PROBE_BYTES = 8192
@@ -21,6 +21,8 @@ class HookReport:
 
     protected: bool
     findings: tuple[Finding, ...]
+    level: str | None = None
+    level_source: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -189,25 +191,133 @@ def _maybe_ai_review(
     findings.extend(ai.review_snapshot(files, config, repo_root=repo_root))
 
 
+def _scan_staged_changes(repo: Path, config: Config) -> list[Finding]:
+    """Scan added lines in the staged diff for non-strict pre-commit checks."""
+    findings: list[Finding] = []
+    identifiers = _load_identifiers(config, findings)
+    for added in git.staged_added_lines(repo):
+        findings.extend(scan_added_line(added, config, identifiers))
+    return findings
+
+
 def check_pre_commit(repo: Path) -> HookReport:
     """Evaluate the pre-commit guard for a repository.
 
-    Repositories without ``.gitwarden.toml`` are left untouched.
+    Repositories without ``.gitwarden.toml`` are covered only when a user-level
+    default policy applies; otherwise they are left untouched.
     """
-    if not (repo / CONFIG_FILENAME).exists():
+    guard = policy.resolve_guard(repo)
+    if guard is None:
         return HookReport(protected=False, findings=())
-    config = load_repo_config(repo)
-    files = git.index_files(repo)
-    findings = scan_snapshot(files, config)
-    _maybe_ai_review(files, config, findings, repo_root=repo)
-    return HookReport(protected=True, findings=tuple(findings))
+    level = guard.effective.level
+    source = guard.effective.source
+    if level == "off":
+        return HookReport(protected=False, findings=(), level=level, level_source=source)
+    config = guard.config
+    if level == "strict":
+        files = git.index_files(repo)
+        findings = scan_snapshot(files, config)
+        _maybe_ai_review(files, config, findings, repo_root=repo)
+        return HookReport(
+            protected=True,
+            findings=tuple(findings),
+            level=level,
+            level_source=source,
+        )
+
+    findings = policy.apply_level(_scan_staged_changes(repo, config), level)
+    if config.ai.enabled and not any(finding.blocking for finding in findings):
+        files = git.index_files(repo)
+        if files:
+            ai_findings = ai.review_snapshot(files, config, repo_root=repo)
+            findings.extend(policy.apply_level(ai_findings, level))
+    return HookReport(
+        protected=True,
+        findings=tuple(findings),
+        level=level,
+        level_source=source,
+    )
+
+
+def _check_pre_push_non_strict(
+    repo: Path,
+    stdin_text: str,
+    config: Config,
+    *,
+    level: str,
+    source: str,
+) -> HookReport:
+    """Evaluate pre-push for standard/advisory levels using changed commits only."""
+    findings: list[Finding] = []
+    identifiers = _load_identifiers(config, findings)
+    try:
+        updates = git.parse_push_updates(stdin_text)
+        commits = git.commits_in_push(repo, updates)
+    except git.GitError as exc:
+        findings.append(
+            Finding(
+                rule="git.pre-push-input",
+                severity=SEVERITY_ERROR,
+                message=f"{exc} — fail closed; cannot determine pushed commits",
+            )
+        )
+        return HookReport(
+            protected=True,
+            findings=tuple(findings),
+            level=level,
+            level_source=source,
+        )
+
+    for commit in commits:
+        for added in git.added_lines(repo, commit):
+            for finding in scan_added_line(added, config, identifiers):
+                findings.append(replace(finding, commit=commit))
+    findings = policy.apply_level(findings, level)
+
+    if config.ai.enabled and not any(finding.blocking for finding in findings):
+        review_files: dict[str, bytes] = {}
+        seen_shas: set[str] = set()
+        tree_error = False
+        for update in updates:
+            if update.local_sha == git.ZERO_SHA or update.local_sha in seen_shas:
+                continue
+            seen_shas.add(update.local_sha)
+            try:
+                review_files.update(git.tree_files(repo, update.local_sha))
+            except git.GitError as exc:
+                tree_error = True
+                findings.append(
+                    Finding(
+                        rule="git.pre-push-tree",
+                        severity=SEVERITY_ERROR,
+                        message=f"{exc} — fail closed; cannot inspect final pushed tree",
+                    )
+                )
+        if not tree_error and review_files:
+            ai_findings = ai.review_snapshot(review_files, config, repo_root=repo)
+            findings.extend(policy.apply_level(ai_findings, level))
+
+    return HookReport(
+        protected=True,
+        findings=tuple(findings),
+        level=level,
+        level_source=source,
+    )
 
 
 def check_pre_push(repo: Path, stdin_text: str) -> HookReport:
     """Evaluate the pre-push guard for the pushed ref updates on stdin."""
-    if not (repo / CONFIG_FILENAME).exists():
+    guard = policy.resolve_guard(repo)
+    if guard is None:
         return HookReport(protected=False, findings=())
-    config = load_repo_config(repo)
+    level = guard.effective.level
+    source = guard.effective.source
+    if level == "off":
+        return HookReport(protected=False, findings=(), level=level, level_source=source)
+    config = guard.config
+    if level != "strict":
+        return _check_pre_push_non_strict(repo, stdin_text, config, level=level, source=source)
+
     findings: list[Finding] = []
     identifiers = _load_identifiers(config, findings)
 
@@ -222,13 +332,17 @@ def check_pre_push(repo: Path, stdin_text: str) -> HookReport:
                 message=f"{exc} — fail closed; cannot determine pushed commits",
             )
         )
-        return HookReport(protected=True, findings=tuple(findings))
+        return HookReport(
+            protected=True, findings=tuple(findings), level=level, level_source=source
+        )
 
-    policy = paths.PathPolicy.from_patterns(config.paths.allow)
+    policy_paths = paths.PathPolicy.from_patterns(config.paths.allow)
     for commit in commits:
         changes = git.changed_paths(repo, commit)
         deleted = [change.path for change in changes if change.status == "D"]
-        for finding in _path_findings(policy, [change.path for change in changes], deleted=deleted):
+        for finding in _path_findings(
+            policy_paths, [change.path for change in changes], deleted=deleted
+        ):
             findings.append(replace(finding, commit=commit))
         for added in git.added_lines(repo, commit):
             for finding in scan_added_line(added, config, identifiers):
@@ -254,7 +368,7 @@ def check_pre_push(repo: Path, stdin_text: str) -> HookReport:
             )
             continue
         review_files.update(files)
-        for finding in _path_findings(policy, files.keys()):
+        for finding in _path_findings(policy_paths, files.keys()):
             findings.append(replace(finding, commit=sha))
         for finding in _scan_text_files(files, config, identifiers):
             findings.append(replace(finding, commit=sha))
@@ -266,4 +380,9 @@ def check_pre_push(repo: Path, stdin_text: str) -> HookReport:
         if failure is not None:
             findings.append(failure)
     _maybe_ai_review(review_files, config, findings, repo_root=repo)
-    return HookReport(protected=True, findings=tuple(findings))
+    return HookReport(
+        protected=True,
+        findings=tuple(findings),
+        level=level,
+        level_source=source,
+    )

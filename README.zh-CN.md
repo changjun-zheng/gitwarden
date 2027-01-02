@@ -18,8 +18,10 @@ GitWarden 把仓库卫生规则变成可执行、可验证的硬门禁：路径�
 
 - **`gitwarden init`** —— 扫描已跟踪文件并剔除内置内部产物（`openspec/`、`AGENTS.md`、`CLAUDE.md`、`.cursor/`、`.idea/`、`*.iml`）后生成 `.gitwarden.toml`，创建词表模板、写入启动器，并安装全局（默认）或仓库级（`--local`）钩子；原钩子会被链式调用，pre-push 的 stdin 也会完整传递。
 - **`gitwarden audit`** —— 本地审计（`--local`）检查跟踪路径、文件内容、钩子安装状态与绕过记录；历史审计（`--history`）扫描所有 commit 的变更路径与新增行；`--json` 输出稳定的机器可读结构。启用 `[ai]` 后，`--local` 在静态检查通过后追加 AI 审查。
-- **`gitwarden status`** —— 展示配置合法性、钩子安装方式、启动器状态、词表文件、gitleaks 可用性、AI 审查就绪状态（不显示 Key 值）与最近绕过记录。
-- **`gitwarden doctor`** —— 检查 Python、Git、POSIX shell（Windows 为 Git Bash）、配置、词表文件、AI 审查本地就绪状态、启动器解释器、已安装钩子文件与可选 gitleaks；不发起网络请求。
+- **`gitwarden status`** —— 展示配置合法性、当前生效的策略等级与来源、最近等级变更、钩子安装方式、启动器状态、词表文件、gitleaks 可用性、AI 审查就绪状态（不显示 Key 值）与最近绕过记录。
+- **`gitwarden doctor`** —— 检查 Python、Git、POSIX shell（Windows 为 Git Bash）、配置、策略解析、词表文件、AI 审查本地就绪状态、启动器解释器、已安装钩子文件与可选 gitleaks；不发起网络请求。
+- **`gitwarden discover`** —— 只读扫描目录树（默认用户主目录）中的 Git 仓库，报告生效等级/来源、配置合法性、钩子覆盖情况与仓库本地 `core.hooksPath` 覆盖；支持 `--max-depth` 和 `--json`。
+- **`gitwarden level`** —— 查看当前生效等级与来源，或设置本机仓库覆盖（`strict` / `standard` / `advisory` / `off`），必须通过 `--reason` 说明原因并写入 `~/.config/gitwarden/levels.log`。
 - **`gitwarden uninstall`** —— 移除 GitWarden 钩子与启动器，恢复安装前的 `core.hooksPath`，保留配置与词表文件。
 - **扫描能力** —— 路径白名单、个人标识符词表、邮箱、本机用户路径、内置密钥模式（私钥块、GitHub Token、`sk-` API Key、AWS Access Key）以及可选 gitleaks 集成（`auto` / `required` / `off`）；报告中的敏感命中值会脱敏。
 - **可选 AI 审查** —— 支持配置兼容 OpenAI 或 Anthropic 协议的端点、自定义 `base_url`、模型名与 API Key 来源；启用后在 `pre-commit`、`pre-push`、`audit --local` 中于静态检查通过后自动执行第二层审查；默认 blocking-on-error 与 fail closed，可切换 advisory 模式；支持内置审查模板、仓库内自定义提示词文件与项目特定审查要求。
@@ -45,6 +47,8 @@ gitwarden init [--local] [--yes]
 gitwarden audit [--local] [--history] [--json]
 gitwarden status
 gitwarden doctor
+gitwarden discover [PATH] [--max-depth N] [--json]
+gitwarden level [strict|standard|advisory|off] [--reason TEXT]
 gitwarden uninstall
 ```
 
@@ -56,6 +60,10 @@ gitwarden uninstall
 [project]
 name = "my-repo"
 visibility = "public"
+
+[guard]
+# strict（默认，完整公开边界门禁）/ standard / advisory / off
+level = "strict"
 
 [paths]
 # 默认拒绝的白名单：不在列表中的路径会阻断 commit 与 push。
@@ -104,10 +112,48 @@ max_input_bytes = 120000
 fail_closed = true
 ```
 
-- 只有仓库根目录存在 `.gitwarden.toml` 时才受保护；没有配置的仓库直接放行，但原有钩子仍会被链式执行。
-- `pre-commit` 检查暂存路径与内容；`pre-push` 检查待推送 commit 的路径、新增行、最终文件树，并 fail closed 执行 `[checks] pre_push`。
+- 仓库根目录存在 `.gitwarden.toml`，或存在用户级默认策略 `~/.config/gitwarden/policy.toml` 时，仓库受保护；两者都没有时未配置仓库直接放行，但原有钩子仍会被链式执行。
+- 优先级：本机仓库覆盖（`~/.config/gitwarden/overrides.toml`，由 `gitwarden level` 管理）> 仓库 `.gitwarden.toml` > 用户级默认策略。
+- `pre-commit` 检查暂存路径与内容；`pre-push` 检查待推送 commit 的路径、新增行、最终文件树，并 fail closed 执行 `[checks] pre_push`。`standard` / `advisory` 下钩子只扫描新增行，跳过路径白名单、gitleaks 与 pre-push 命令，详见下文。
 - 个人标识符词表一行一条（忽略 `#` 注释与空行）；词表文件缺失时默认阻断提交，除非 `block_identifiers = false`。
 - API Key 不允许写入 `.gitwarden.toml`（`api_key` 会作为未知键被拒绝）；请使用环境变量或用户级 Key 文件。
+
+## 用户级策略与仓库发现
+
+如果希望本机所有没有 `.gitwarden.toml` 的仓库自动继承一个基础约束，可以配置用户级默认策略：
+
+```toml
+# ~/.config/gitwarden/policy.toml
+[guard]
+level = "standard"   # standard / advisory / off（strict 需要仓库级白名单）
+```
+
+| 等级 | 钩子行为 |
+|---|---|
+| `strict` | 默认值，完整公开边界门禁：路径白名单、隐私、密钥（含可选 gitleaks）、`[checks] pre_push` 与 AI 审查均按配置阻断。 |
+| `standard` | 仅 `secrets.*` 与 Git 基础设施错误阻断；隐私、路径、AI 等错误降级为带 `[standard]` 前缀的 warning。钩子只扫描新增行，跳过路径白名单、gitleaks 与 pre-push 命令。 |
+| `advisory` | 所有扫描 error 降级为带 `[advisory]` 前缀的 warning，永不阻断。钩子只扫描新增行，跳过路径白名单、gitleaks 与 pre-push 命令。 |
+| `off` | 完全跳过 GitWarden 检查；仓库原有钩子仍会被链式执行。 |
+
+`policy.toml` 不存在时，没有 `.gitwarden.toml` 的仓库保持不受保护（向后兼容）。用户策略或覆盖文件非法时 fail closed。
+
+只读查看本机仓库覆盖情况：
+
+```bash
+gitwarden discover                  # 扫描用户主目录
+gitwarden discover ~/projects --max-depth 4
+gitwarden discover --json
+```
+
+降低或停用单个仓库的约束（例如 AI Agent 按用户明确要求执行）：
+
+```bash
+gitwarden level                     # 查看生效等级与最近一次变更
+gitwarden level advisory --reason "legacy private repository"
+gitwarden level off --reason "user asked to stop using GitWarden here"
+```
+
+`gitwarden level` 写入 `~/.config/gitwarden/overrides.toml`（不修改仓库文件），并向 `~/.config/gitwarden/levels.log` 追加包含时间、仓库路径、旧/新等级与原因的记录。`discover` 只报告仓库本地 `core.hooksPath` 覆盖（例如 `scripts/git-hooks`），不会静默修改。本地钩子仍可通过 `git --no-verify` 绕过；等级变更会留痕，但不是防篡改边界。
 
 ## 可选 AI 审查
 
@@ -185,11 +231,11 @@ Prefer reporting concrete file/line evidence.
 
 ## 边界与非目标
 
-- `--no-verify` 可以跳过本地钩子，GitWarden 无法在本地拦截；服务端保护（GitHub 分支保护、push protection、CI workflow 生成）属于后续阶段。
+- `--no-verify` 可以跳过本地钩子，GitWarden 无法在本地拦截；用户级策略覆盖只在本地留痕，不构成防篡改边界。服务端保护（GitHub 分支保护、push protection、CI workflow 生成）属于后续阶段。
 - `audit --history` 只报告历史问题，不自动重写历史；如果敏感内容已进入历史，应立即停止推送并在发布前清理历史。
 - GitWarden 不替代 SAST、依赖漏洞扫描或密钥轮换；如果真实密钥已被提交，请立即轮换。
 - AI 审查可能漏报或误报，不会修改代码、自动修复、调用工具，也不保证兼容厂商私有扩展；静态检查、测试门禁与人工复核仍不可替代。
-- 当前 v0.2.0 已发布本地 P0 门禁与可选 AI 审查；main 另包含 AI 审查模板、自定义提示词与项目要求（未发布）。
+- 当前 v0.2.0 已发布本地 P0 门禁与可选 AI 审查；main 另包含 AI 审查模板、自定义提示词、用户级策略等级、仓库发现与带留痕的等级变更（未发布）。
 
 ## 开发
 

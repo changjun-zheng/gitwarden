@@ -6,7 +6,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from gitwarden import ai, bypass, hooks, locations, privacy
+from gitwarden import ai, bypass, hooks, locations, policy, privacy
 from gitwarden.config import CONFIG_FILENAME, Config, ConfigError, load_config
 from gitwarden.locations import expand
 
@@ -25,6 +25,8 @@ class StatusReport:
     ai_summary: str
     bypass_count: int
     latest_bypass: dict[str, object] | None
+    policy_summary: str
+    level_changes_summary: str
 
 
 def _identifiers_summary(config: Config | None) -> str:
@@ -82,6 +84,36 @@ def _ai_summary(config: Config | None) -> str:
     )
 
 
+def _policy_summary(repo: Path, config: Config | None, config_error: str | None) -> str:
+    try:
+        override = policy.local_override_level(repo)
+    except ConfigError as exc:
+        return f"invalid ({exc})"
+    if override is not None:
+        return f"{override} ({policy.SOURCE_LOCAL_OVERRIDE})"
+    if config_error is not None:
+        return f"unknown (repository configuration invalid: {config_error})"
+    try:
+        effective = policy.resolve_policy(repo, config)
+    except ConfigError as exc:
+        return f"invalid ({exc})"
+    if effective is None:
+        return "unprotected (no repository config or user default; run gitwarden init)"
+    return f"{effective.level} ({effective.source})"
+
+
+def _level_changes_summary(repo: Path) -> str:
+    entries = policy.read_level_log(repo)
+    if not entries:
+        return "none"
+    latest = entries[-1]
+    return (
+        f"{len(entries)} recorded; latest {latest.get('timestamp', '?')} "
+        f"{latest.get('old_level', '?')} -> {latest.get('new_level', '?')}: "
+        f"{latest.get('reason', '')}"
+    )
+
+
 def build_status(repo: Path) -> StatusReport:
     """Collect configuration, installation, tool, and bypass status for a repo."""
     config_path = repo / CONFIG_FILENAME
@@ -109,6 +141,8 @@ def build_status(repo: Path) -> StatusReport:
         ai_summary=_ai_summary(config),
         bypass_count=len(bypass_entries),
         latest_bypass=latest,
+        policy_summary=_policy_summary(repo, config, config_error),
+        level_changes_summary=_level_changes_summary(repo),
     )
 
 
@@ -148,6 +182,8 @@ def format_status(report: StatusReport) -> str:
         "GitWarden status:",
         f"Repository: {report.repo}",
         f"Configuration: {config_line}",
+        f"Policy: {report.policy_summary}",
+        f"Level changes: {report.level_changes_summary}",
         f"Hooks: {hooks_line}",
         f"Launcher: {launcher_line}",
         f"Identifiers: {report.identifiers_summary}",

@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `gitwarden status` and `gitwarden doctor` report the selected template, prompt file, and whether extra instructions are configured without printing prompt contents or keys; `doctor` validates the prompt file locally without network access.
 - `gitwarden init` generated configuration includes the new `[ai]` fields with safe defaults.
 - Requirements §4.14, ADR `docs/adr/0002-ai-review-templates.md`, bilingual README examples, and acceptance tests 21–23.
+- Policy levels via `[guard] level`: `strict` (default, unchanged full gate), `standard` (blocks only `secrets.*` and `git.*`; privacy/path/AI downgraded), `advisory` (warn-only), and `off` (skip GitWarden checks while chaining existing hooks).
+- Optional user-level default policy at `~/.config/gitwarden/policy.toml` (`standard` / `advisory` / `off`) for repositories without `.gitwarden.toml`; precedence is local override > repository config > user default, and absent user policy preserves prior pass-through behavior.
+- `gitwarden level` command to inspect effective level/source and set local per-repository overrides (`~/.config/gitwarden/overrides.toml`) with a required `--reason`; changes are appended as JSON Lines to `~/.config/gitwarden/levels.log` without touching repository files.
+- `gitwarden discover [PATH] [--max-depth N] [--json]` read-only repository scanner that skips heavy/cache directories and symlinks, reports level/source/config/hook coverage, and flags repository-local `core.hooksPath` overrides without modifying them.
+- `status`, `audit`, and `doctor` integration for policy levels; invalid user policy/override files fail closed; `init` writes `[guard] level = "strict"`.
+- Requirements §4.15–4.18, ADR `docs/adr/0003-policy-levels-and-discovery.md`, bilingual README policy/discovery sections, and acceptance tests 24–27.
 
 ## [0.2.0] - 2027-01-02
 

@@ -105,6 +105,9 @@ def render_config(project_name: str, allow: Sequence[str]) -> str:
         f"name = {_toml_quote(project_name)}",
         'visibility = "public"',
         "",
+        "[guard]",
+        'level = "strict"',
+        "",
         "[paths]",
         "allow = [",
     ]

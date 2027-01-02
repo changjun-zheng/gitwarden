@@ -6,11 +6,12 @@ import argparse
 import json
 import sys
 from collections.abc import Callable, Sequence
+from pathlib import Path
 
-from gitwarden import __version__
+from gitwarden import __version__, discover, policy
 from gitwarden import hooks as hooks_module
 from gitwarden.audit import format_report, run_audit
-from gitwarden.config import ConfigError
+from gitwarden.config import POLICY_LEVELS, ConfigError
 from gitwarden.doctor import format_result, run_doctor
 from gitwarden.exit_codes import EXIT_FAILURE, EXIT_OK, EXIT_USAGE
 from gitwarden.git import GitError, find_repo_root
@@ -81,6 +82,76 @@ def _cmd_doctor(_args: argparse.Namespace) -> int:
     return EXIT_FAILURE if any(result.failed for result in results) else EXIT_OK
 
 
+def _cmd_discover(args: argparse.Namespace) -> int:
+    """Handle the ``discover`` command."""
+    root = Path(args.path).expanduser() if args.path else Path.home()
+    try:
+        report = discover.scan_repositories(root, max_depth=args.max_depth)
+    except discover.DiscoverError as exc:
+        print(f"gitwarden discover: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    if args.json:
+        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(discover.format_report(report))
+    return EXIT_OK
+
+
+def _format_level_info(info: policy.RepoPolicyInfo) -> str:
+    if info.effective is None:
+        effective = "unprotected (no repository config or user default)"
+    else:
+        effective = f"{info.effective.level} ({info.effective.source})"
+    lines = [
+        f"Repository: {info.repo}",
+        f"Effective level: {effective}",
+        f"User default: {info.global_default or 'none'}",
+        f"Repository config: {info.repo_config_level or 'none'}",
+    ]
+    if info.latest_change is None:
+        lines.append("Recent level change: none")
+    else:
+        latest = info.latest_change
+        lines.append(
+            f"Recent level change: {latest.get('timestamp', '?')} "
+            f"{latest.get('old_level', '?')} -> {latest.get('new_level', '?')}: "
+            f"{latest.get('reason', '')}"
+        )
+    return "\n".join(lines)
+
+
+def _cmd_level(args: argparse.Namespace) -> int:
+    """Handle the ``level`` command."""
+    try:
+        repo = find_repo_root()
+    except GitError as exc:
+        print(f"gitwarden level: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    if args.level is None:
+        try:
+            info = policy.describe_repo_policy(repo)
+        except ConfigError as exc:
+            print(f"gitwarden level: {exc}", file=sys.stderr)
+            return EXIT_FAILURE
+        print(_format_level_info(info))
+        return EXIT_OK
+    if args.reason is None or not args.reason.strip():
+        print(
+            "gitwarden level: --reason is required when changing a level",
+            file=sys.stderr,
+        )
+        return EXIT_USAGE
+    try:
+        change = policy.set_repo_level(repo, args.level, args.reason)
+    except ConfigError as exc:
+        print(f"gitwarden level: {exc}", file=sys.stderr)
+        return EXIT_FAILURE
+    print(
+        f"Policy level updated: {change.old_level} -> {change.new_level} (reason: {change.reason})"
+    )
+    return EXIT_OK
+
+
 def _cmd_uninstall(_args: argparse.Namespace) -> int:
     """Handle the ``uninstall`` command."""
     try:
@@ -112,6 +183,8 @@ _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "audit": _cmd_audit,
     "status": _cmd_status,
     "doctor": _cmd_doctor,
+    "discover": _cmd_discover,
+    "level": _cmd_level,
     "uninstall": _cmd_uninstall,
 }
 
@@ -172,12 +245,54 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser(
         "status",
         help="Show the current protection status",
-        description="Show configuration, hook installation, and recent bypass records.",
+        description="Show configuration, policy level, hook installation, and bypass records.",
     )
     subparsers.add_parser(
         "doctor",
         help="Check dependencies and installation integrity",
         description="Verify Python, git, configuration, identifiers, launcher, and shell setup.",
+    )
+    discover_parser = subparsers.add_parser(
+        "discover",
+        help="Discover local Git repositories and their coverage",
+        description=(
+            "Scan a directory tree for Git repositories and report their policy level, "
+            "configuration state, and hook coverage without modifying anything."
+        ),
+    )
+    discover_parser.add_argument(
+        "path",
+        nargs="?",
+        help="Directory to scan (default: user home directory)",
+    )
+    discover_parser.add_argument(
+        "--max-depth",
+        type=int,
+        default=discover.DEFAULT_MAX_DEPTH,
+        help=f"Maximum directory depth (default: {discover.DEFAULT_MAX_DEPTH})",
+    )
+    discover_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON output",
+    )
+    level_parser = subparsers.add_parser(
+        "level",
+        help="Show or change the local enforcement level",
+        description=(
+            "Show the effective policy level and its source, or set a local per-repository "
+            "override with a recorded reason."
+        ),
+    )
+    level_parser.add_argument(
+        "level",
+        nargs="?",
+        choices=POLICY_LEVELS,
+        help="New local enforcement level",
+    )
+    level_parser.add_argument(
+        "--reason",
+        help="Required reason recorded when changing the level",
     )
     subparsers.add_parser(
         "uninstall",

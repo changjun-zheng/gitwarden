@@ -9,6 +9,9 @@ LAUNCHER_FILENAME = "launcher"
 HOOKS_DIR_NAME = "hooks"
 STATE_FILENAME = "state.json"
 AI_KEY_FILENAME = "ai_key"
+POLICY_FILENAME = "policy.toml"
+OVERRIDES_FILENAME = "overrides.toml"
+LEVEL_LOG_FILENAME = "levels.log"
 
 
 def config_dir() -> Path:
@@ -34,6 +37,21 @@ def state_path() -> Path:
 def ai_key_path() -> Path:
     """Return the path of the optional per-user AI API key file."""
     return config_dir() / AI_KEY_FILENAME
+
+
+def policy_path() -> Path:
+    """Return the path of the optional user-level default policy file."""
+    return config_dir() / POLICY_FILENAME
+
+
+def overrides_path() -> Path:
+    """Return the path of the per-repository local override file."""
+    return config_dir() / OVERRIDES_FILENAME
+
+
+def level_log_path() -> Path:
+    """Return the path of the local policy level change log."""
+    return config_dir() / LEVEL_LOG_FILENAME
 
 
 def expand(path: str) -> Path:
