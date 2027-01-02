@@ -5,8 +5,10 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from gitwarden import ai, hooks, locations, policy
 from gitwarden import config as config_module
@@ -15,6 +17,7 @@ STATUS_OK = "OK"
 STATUS_WARN = "WARN"
 STATUS_FAIL = "FAIL"
 STATUS_INFO = "INFO"
+DOCTOR_SCHEMA_VERSION = 1
 
 MIN_PYTHON = (3, 11)
 
@@ -31,6 +34,34 @@ class CheckResult:
     def failed(self) -> bool:
         """Whether this result blocks GitWarden from running."""
         return self.status == STATUS_FAIL
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert the check result to a JSON-serializable dictionary."""
+        return {
+            "name": self.name,
+            "status": self.status,
+            "detail": self.detail,
+            "failed": self.failed,
+        }
+
+
+def report_to_dict(results: Sequence[CheckResult]) -> dict[str, Any]:
+    """Build the stable JSON report emitted by ``gitwarden doctor --json``."""
+    counts = {
+        "ok": sum(result.status == STATUS_OK for result in results),
+        "warn": sum(result.status == STATUS_WARN for result in results),
+        "info": sum(result.status == STATUS_INFO for result in results),
+        "fail": sum(result.status == STATUS_FAIL for result in results),
+    }
+    ok = counts["fail"] == 0
+    return {
+        "schema_version": DOCTOR_SCHEMA_VERSION,
+        "command": "doctor",
+        "ok": ok,
+        "exit_code": 0 if ok else 1,
+        "checks": [result.to_dict() for result in results],
+        "summary": counts,
+    }
 
 
 def format_result(result: CheckResult) -> str:

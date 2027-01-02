@@ -131,8 +131,8 @@ MVP 明确**不包含**（见第 7 节）：CI workflow 生成、GitHub 分支�
 | `gitwarden init` | 初始化当前仓库：生成配置、安装钩子、创建词表模板、写入启动器 | `--local`：仅安装仓库级钩子；默认全局安装 |
 | `gitwarden audit` | 审计当前仓库：文件树、本地钩子、历史、绕过记录 | `--local`、`--history`、`--json` |
 | `gitwarden guide` | 调用 AI 分析项目并给出开源公开边界建议 | `--json` |
-| `gitwarden status` | 查看当前保护状态 | 无 |
-| `gitwarden doctor` | 检查运行依赖与安装完整性 | 无 |
+| `gitwarden status` | 查看当前保护状态 | `--json` |
+| `gitwarden doctor` | 检查运行依赖与安装完整性 | `--json` |
 | `gitwarden discover` | 只读扫描目录树中的 Git 仓库及其保护覆盖情况 | `[PATH]`、`--max-depth`、`--json` |
 | `gitwarden level` | 查看或设置当前仓库的本机约束等级覆盖 | `[strict|standard|advisory|off]`、`--reason` |
 | `gitwarden uninstall` | 卸载已安装的 GitWarden 钩子与启动器，恢复原钩子配置 | 无（MVP 不改远端保护） |
@@ -190,6 +190,8 @@ MVP 明确**不包含**（见第 7 节）：CI workflow 生成、GitHub 分支�
 - AI 审查是否启用，以及 provider、模型、base URL、模式与 API Key 是否可用（不展示密钥值）；
 - 最近是否有绕过记录（如有，提示）。
 
+`--json` 输出稳定机器可读结构：包含 `schema_version`、`command`、仓库路径、`config`（present/valid/error）、`policy.summary`、`level_changes`、`hooks`（mode/hooks_dir/present/missing/launcher）、`identifiers`、`gitleaks`、`ai_review` 与 `bypass`（count/latest）；不输出 API Key 或完整敏感值。
+
 ### 4.5 `gitwarden doctor`
 
 检查并报告：
@@ -204,6 +206,8 @@ MVP 明确**不包含**（见第 7 节）：CI workflow 生成、GitHub 分支�
 - `gitleaks` 是否安装（信息提示，不作为 MVP 阻断项，除非配置为必须）；
 - 若 AI 审查已启用：检查 `[ai]` 设置与 API Key 是否可用（仅本地检查，不发起网络请求、不消耗模型额度）；配置无效或默认 fail closed 下缺少 Key 时标记 FAIL；
 - 任何阻断性问题需返回非零退出码并给出修复建议。
+
+`--json` 输出稳定机器可读结构：包含 `schema_version`、`command`、`ok`、`exit_code`、`checks`（每项含 `name`/`status`/`detail`/`failed`）与 `summary`（按 `ok`/`warn`/`info`/`fail` 计数）；存在 FAIL 时退出码仍为 1。
 
 ### 4.6 `gitwarden uninstall`
 
@@ -558,6 +562,7 @@ fail_closed = true
 27. 用户策略或覆盖文件非法（如 `policy.toml` 中 `level = "bogus"`、未知键、非法 TOML）时，未配置仓库的 `pre-commit` / `git commit` fail closed 并返回阻断错误；`audit` 产生 `policy.invalid` 或 `config.invalid` 阻断项；`strict` 在用户默认策略或没有 `.gitwarden.toml` 的本机覆盖中不生效并报可操作错误。
 28. 用户级 `standard` 策略下，未配置仓库提交 `AGENTS.md` 被 `path.internal-artifact` 阻断，`advisory` 下只提示不阻断，显式 `[paths] allow` 可放行；历史提交使用非 noreply/占位邮箱时 `audit --history` 与 `pre-push` 产生脱敏的 `privacy.commit-email` 阻断项；`audit --json` 包含 `next_steps`，文本报告输出 `Next steps:` 且历史残留与密钥泄露的修复指引正确。
 29. `gitwarden guide --json` 在 `[ai] enabled = true` 且静态预检通过时，将项目快照发送给 mock 模型端点并解析输出项目摘要、相似开源项目、典型公开布局、`public`/`review`/`keep-local` 建议与 README 建议（exit 0）；路径白名单中的 `docs/` 不阻断 guide；静态预检发现阻断性隐私/密钥时返回 `ok=false`、`blocked_by` 非空且不发起模型请求（exit 1）；API Key 不出现在输出或请求正文中。
+30. `gitwarden status --json` 输出合法 JSON，包含 `schema_version`、`command: "status"`、结构化配置/策略/钩子/启动器/绕过字段且不泄露 API Key；`gitwarden doctor --json` 输出合法 JSON，包含 `schema_version`、`command: "doctor"`、`ok`、`checks` 与 `summary`，存在 FAIL 时 exit 1；默认文本输出保持不变。
 
 ---
 

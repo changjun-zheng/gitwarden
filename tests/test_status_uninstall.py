@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -138,6 +139,32 @@ def test_status_reports_invalid_config_and_disabled_gitleaks(
     assert "identifiers file missing" in report.identifiers_summary or (
         "missing" in report.identifiers_summary
     )
+
+
+def test_status_json_reports_structured_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _make_repo(tmp_path)
+    _write_config(repo)
+    _write_identifiers(tmp_path)
+    hooks.install_hooks(repo, local=True, python_executable=sys.executable)
+    bypass.record_bypass(repo, "pre-push", "latest reason")
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr("gitwarden.status.shutil.which", lambda _name: None)
+    assert main(["status", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["schema_version"] == 1
+    assert payload["command"] == "status"
+    assert payload["repo"] == str(repo)
+    assert payload["config"] == {"present": True, "valid": True, "error": None}
+    assert payload["policy"]["summary"] == "strict (repository config)"
+    assert payload["hooks"]["mode"] == "local"
+    assert payload["hooks"]["present"] == ["pre-commit", "pre-push"]
+    assert payload["hooks"]["missing"] == []
+    assert payload["hooks"]["launcher"]["valid"] is True
+    assert payload["bypass"]["count"] == 1
+    assert payload["bypass"]["latest"]["reason"] == "latest reason"
+    assert "present (1 entries)" in payload["identifiers"]
 
 
 def test_uninstall_cli_none_is_noop(

@@ -12,7 +12,7 @@ from gitwarden import __version__, discover, guide, policy
 from gitwarden import hooks as hooks_module
 from gitwarden.audit import format_report, run_audit
 from gitwarden.config import POLICY_LEVELS, ConfigError
-from gitwarden.doctor import format_result, run_doctor
+from gitwarden.doctor import format_result, report_to_dict, run_doctor
 from gitwarden.exit_codes import EXIT_FAILURE, EXIT_OK, EXIT_USAGE
 from gitwarden.git import GitError, find_repo_root
 from gitwarden.hooks import HookError
@@ -77,7 +77,7 @@ def _cmd_guide(args: argparse.Namespace) -> int:
     return EXIT_OK if report.ok else EXIT_FAILURE
 
 
-def _cmd_status(_args: argparse.Namespace) -> int:
+def _cmd_status(args: argparse.Namespace) -> int:
     """Handle the ``status`` command."""
     try:
         repo = find_repo_root()
@@ -89,15 +89,21 @@ def _cmd_status(_args: argparse.Namespace) -> int:
     except (GitError, HookError) as exc:
         print(f"gitwarden status: {exc}", file=sys.stderr)
         return EXIT_FAILURE
-    print(format_status(report))
+    if args.json:
+        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(format_status(report))
     return EXIT_OK
 
 
-def _cmd_doctor(_args: argparse.Namespace) -> int:
+def _cmd_doctor(args: argparse.Namespace) -> int:
     """Handle the ``doctor`` command."""
     results = run_doctor()
-    for result in results:
-        print(format_result(result))
+    if args.json:
+        print(json.dumps(report_to_dict(results), ensure_ascii=False, indent=2))
+    else:
+        for result in results:
+            print(format_result(result))
     return EXIT_FAILURE if any(result.failed for result in results) else EXIT_OK
 
 
@@ -277,15 +283,25 @@ def build_parser() -> argparse.ArgumentParser:
         help="Emit machine-readable JSON output",
     )
 
-    subparsers.add_parser(
+    status_parser = subparsers.add_parser(
         "status",
         help="Show the current protection status",
         description="Show configuration, policy level, hook installation, and bypass records.",
     )
-    subparsers.add_parser(
+    status_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON output",
+    )
+    doctor_parser = subparsers.add_parser(
         "doctor",
         help="Check dependencies and installation integrity",
         description="Verify Python, git, configuration, identifiers, launcher, and shell setup.",
+    )
+    doctor_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON output",
     )
     discover_parser = subparsers.add_parser(
         "discover",

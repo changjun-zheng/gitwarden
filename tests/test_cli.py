@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from gitwarden.cli import EXIT_FAILURE, EXIT_OK, EXIT_USAGE, build_parser, main
@@ -48,6 +50,13 @@ def test_simple_commands_parse(command: str) -> None:
     assert args.command == command
 
 
+@pytest.mark.parametrize("command", ["status", "doctor"])
+def test_status_and_doctor_parse_json_flag(command: str) -> None:
+    args = build_parser().parse_args([command, "--json"])
+    assert args.command == command
+    assert args.json is True
+
+
 def test_unknown_command_exits_with_usage_error() -> None:
     with pytest.raises(SystemExit) as excinfo:
         build_parser().parse_args(["bogus"])
@@ -89,3 +98,42 @@ def test_doctor_command_returns_failure_on_blocking_check(
     out = capsys.readouterr().out
     assert "[OK] python: Python 3.13.0" in out
     assert "[FAIL] launcher: launcher missing" in out
+
+
+def test_doctor_json_command_reports_ok(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(
+        "gitwarden.cli.run_doctor",
+        lambda: [
+            CheckResult("python", STATUS_OK, "Python 3.13.0"),
+            CheckResult("gitleaks", "INFO", "optional"),
+        ],
+    )
+    assert main(["doctor", "--json"]) == EXIT_OK
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["schema_version"] == 1
+    assert payload["command"] == "doctor"
+    assert payload["ok"] is True
+    assert payload["exit_code"] == 0
+    assert payload["summary"] == {"ok": 1, "warn": 0, "info": 1, "fail": 0}
+    assert payload["checks"][0] == {
+        "name": "python",
+        "status": "OK",
+        "detail": "Python 3.13.0",
+        "failed": False,
+    }
+
+
+def test_doctor_json_command_returns_failure_on_blocking_check(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(
+        "gitwarden.cli.run_doctor",
+        lambda: [CheckResult("launcher", STATUS_FAIL, "launcher missing")],
+    )
+    assert main(["doctor", "--json"]) == EXIT_FAILURE
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is False
+    assert payload["exit_code"] == 1
+    assert payload["summary"]["fail"] == 1

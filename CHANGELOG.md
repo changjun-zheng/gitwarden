@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `gitwarden guide [--json]` AI open-source advisor: runs static privacy/secret preflight (path allowlist findings do not block), then asks the configured OpenAI/Anthropic-compatible model to explain the project, compare similar open-source layouts from model knowledge, and return per-path `public`/`review`/`keep-local` suggestions plus README advice.
 - `ai.complete_prompt` shared provider call; fixed guide prompt/JSON contract independent of review templates and `prompt_file`; bounded parsing (summary, similar projects, typical layout, suggestions, README suggestions); exit codes `0`/`1`/`2` and stable guide JSON schema.
 - Requirements §4.19, ADR `docs/adr/0005-ai-open-source-guide.md`, bilingual README guide sections, and acceptance test 29.
+- `gitwarden status --json` and `gitwarden doctor --json`: stable machine-readable reports with `schema_version: 1`, structured status/doctor fields, exit-code semantics, and unchanged human-readable defaults.
+- Requirements §4.1/§4.4/§4.5/§6, bilingual README command docs, and acceptance test 30 for status/doctor JSON output.
 
 ## [0.2.0] - 2027-01-02
 
