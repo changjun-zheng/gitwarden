@@ -15,9 +15,13 @@ GITLEAKS_MODES: tuple[str, ...] = ("auto", "required", "off")
 SUPPORTED_VISIBILITIES: tuple[str, ...] = ("public",)
 AI_PROVIDERS: tuple[str, ...] = ("openai", "anthropic")
 AI_MODES: tuple[str, ...] = ("blocking", "advisory")
+AI_TEMPLATES: tuple[str, ...] = ("public-boundary", "privacy", "security", "code-quality")
+DEFAULT_AI_TEMPLATE = "public-boundary"
 DEFAULT_AI_API_KEY_ENV = "GITWARDEN_AI_API_KEY"
 DEFAULT_AI_TIMEOUT_SECONDS = 60
 DEFAULT_AI_MAX_INPUT_BYTES = 120_000
+MAX_AI_PROMPT_FILE_BYTES = 32_768
+MAX_AI_EXTRA_INSTRUCTIONS_CHARS = 4_000
 DEFAULT_AI_BASE_URLS: dict[str, str] = {
     "openai": "https://api.openai.com/v1",
     "anthropic": "https://api.anthropic.com",
@@ -48,6 +52,9 @@ _AI_KEYS = frozenset(
         "model",
         "api_key_env",
         "mode",
+        "template",
+        "prompt_file",
+        "extra_instructions",
         "timeout_seconds",
         "max_input_bytes",
         "fail_closed",
@@ -118,6 +125,9 @@ class AIConfig:
     model: str = ""
     api_key_env: str = DEFAULT_AI_API_KEY_ENV
     mode: str = "blocking"
+    template: str = DEFAULT_AI_TEMPLATE
+    prompt_file: str = ""
+    extra_instructions: str = ""
     timeout_seconds: int = DEFAULT_AI_TIMEOUT_SECONDS
     max_input_bytes: int = DEFAULT_AI_MAX_INPUT_BYTES
     fail_closed: bool = True
@@ -255,6 +265,37 @@ def _expect_string_list(value: Any, key: str, *, allow_empty: bool) -> tuple[str
     return tuple(items)
 
 
+def _validate_prompt_file(value: Any, key: str) -> str:
+    """Validate and normalize an optional repository-relative prompt file path.
+
+    Args:
+        value: Raw TOML value.
+        key: Option name used in error messages.
+
+    Returns:
+        A normalized POSIX relative path, or ``""`` when unset.
+
+    Raises:
+        ConfigError: If the value is not a string or escapes the repository.
+    """
+    if not isinstance(value, str):
+        raise ConfigError(f"{key} must be a string")
+    raw = value.strip()
+    if not raw:
+        return ""
+    if any(ord(char) < 32 or ord(char) == 127 for char in raw):
+        raise ConfigError(f"{key} must be a relative path inside the repository")
+    normalized = raw.replace("\\", "/")
+    if normalized.startswith(("/", "~")):
+        raise ConfigError(f"{key} must be a relative path inside the repository")
+    if len(normalized) >= 2 and normalized[1] == ":" and normalized[0].isalpha():
+        raise ConfigError(f"{key} must be a relative path inside the repository")
+    parts = [part for part in normalized.split("/") if part not in ("", ".")]
+    if not parts or any(part == ".." for part in parts):
+        raise ConfigError(f"{key} must be a relative path inside the repository")
+    return "/".join(parts)
+
+
 def parse_config(data: Mapping[str, Any]) -> Config:
     """Validate parsed TOML data and build a configuration object.
 
@@ -368,6 +409,25 @@ def parse_config(data: Mapping[str, Any]) -> Config:
     ai_mode = ai_data.get("mode", "blocking")
     if not isinstance(ai_mode, str) or ai_mode not in AI_MODES:
         raise ConfigError("ai.mode must be one of: blocking, advisory")
+    ai_template_raw = ai_data.get("template", DEFAULT_AI_TEMPLATE)
+    if not isinstance(ai_template_raw, str):
+        raise ConfigError(
+            "ai.template must be one of: public-boundary, privacy, security, code-quality"
+        )
+    ai_template = ai_template_raw.strip()
+    if ai_template not in AI_TEMPLATES:
+        raise ConfigError(
+            "ai.template must be one of: public-boundary, privacy, security, code-quality"
+        )
+    ai_prompt_file = _validate_prompt_file(ai_data.get("prompt_file", ""), "ai.prompt_file")
+    raw_extra = ai_data.get("extra_instructions", "")
+    if not isinstance(raw_extra, str):
+        raise ConfigError("ai.extra_instructions must be a string")
+    ai_extra = raw_extra.strip()
+    if len(ai_extra) > MAX_AI_EXTRA_INSTRUCTIONS_CHARS:
+        raise ConfigError(
+            f"ai.extra_instructions must be <= {MAX_AI_EXTRA_INSTRUCTIONS_CHARS} characters"
+        )
     ai_timeout = _expect_int(
         ai_data.get("timeout_seconds", DEFAULT_AI_TIMEOUT_SECONDS),
         "ai.timeout_seconds",
@@ -402,6 +462,9 @@ def parse_config(data: Mapping[str, Any]) -> Config:
             model=ai_model,
             api_key_env=ai_api_key_env,
             mode=ai_mode,
+            template=ai_template,
+            prompt_file=ai_prompt_file,
+            extra_instructions=ai_extra,
             timeout_seconds=ai_timeout,
             max_input_bytes=ai_max_input,
             fail_closed=ai_fail_closed,

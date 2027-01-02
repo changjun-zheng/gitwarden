@@ -1,8 +1,8 @@
-# GitWarden 需求文档（MVP · P0 本地硬门禁 + M2 可选 AI 审查）
+# GitWarden 需求文档（MVP · P0 本地硬门禁 + M2/M3 可选 AI 审查）
 
 > 项目名：**GitWarden**（命令名 / PyPI 包名 / npm 包名均为 `gitwarden`）
 > 中文定位语：**公开仓库的守门人**（公开仓库警戒线）
-> 文档状态：需求已确认（2027-01-01；2027-01-02 新增 M2 可选 AI 审查）
+> 文档状态：需求已确认（2027-01-01；2027-01-02 新增 M2 可选 AI 审查与 M3 审查模板/自定义提示词）
 > 许可证：MIT
 
 ---
@@ -64,6 +64,14 @@ MVP 明确**不包含**（见第 7 节）：CI workflow 生成、GitHub 分支�
 - 默认阻断式（`mode = "blocking"`），可切换为 `advisory` 建议模式；网络/响应/密钥缺失等故障默认 fail closed；
 - 保持零第三方运行时依赖，使用标准库 `urllib.request` 调用模型接口；API Key 不写入仓库配置、不打印、不拼入请求正文；
 - 不实现自动修复、多模型投票、Agent 工具调用或历史审查的逐 commit AI 调用。
+
+**M3 AI 审查模板、自定义提示词与项目要求（2027-01-02 新增，仍为可选第二层）**：
+
+- `[ai] template` 选择内置审查模板：`public-boundary`（默认）、`privacy`、`security`、`code-quality`；
+- `[ai] prompt_file` 可指定仓库内相对路径的 UTF-8 自定义提示词文件（上限 32 KiB，禁止绝对路径、`..` 越界与符号链接逃逸）；文件内容替代所选模板的任务说明，但固定安全与 JSON 输出契约仍保留；
+- `[ai] extra_instructions` 追加项目特定审查要求（最多 4000 字符），与模板或自定义提示词叠加；
+- prompt 文件读取或校验失败按 AI 审查失败处理（遵循 `fail_closed`），且不发起模型请求；
+- `status` / `doctor` 展示模板、自定义 prompt 文件与项目要求是否配置（不输出提示词内容、不泄露 Key）。
 
 ---
 
@@ -281,6 +289,40 @@ MVP 明确**不包含**（见第 7 节）：CI workflow 生成、GitHub 分支�
 
 ---
 
+### 4.14 AI 审查模板、自定义提示词与项目要求（M3）
+
+**定位**：在不改变「静态检查硬门禁 + AI 可选第二层」和固定安全/输出契约的前提下，让团队按仓库需要定制 AI 审查范围与项目规则。
+
+**配置字段**：
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `ai.template` | `"public-boundary"` | 内置审查模板：`public-boundary`、`privacy`、`security`、`code-quality` |
+| `ai.prompt_file` | `""`（未设置） | 可选，仓库根目录内的相对路径；UTF-8 文本，去除首尾空白后非空，原始大小不超过 32 KiB |
+| `ai.extra_instructions` | `""`（未设置） | 可选，项目特定审查要求；去除首尾空白后不超过 4000 字符 |
+
+**内置模板**：
+
+- `public-boundary`：默认模板，检查公开仓库不应出现的密钥、隐私信息、内部项目/公司/客户上下文、内部链接/代号、Agent 指令等；
+- `privacy`：仅检查隐私与个人数据暴露（真实姓名、私人联系方式、本机路径、私人对话/记忆、真实个人数据样例等），不报告无关的代码质量或安全建议；
+- `security`：仅检查安全风险（硬编码凭据/密钥、注入、危险执行、路径穿越、SSRF/XSS、鉴权问题、不安全加密/配置等），不报告代码风格；
+- `code-quality`：仅检查代码质量与正确性建议（逻辑缺陷、边界条件、错误处理、测试缺口、可维护性、性能问题等），不报告无关隐私内容；可按需配合 `mode = "advisory"` 仅作提示。
+
+**提示词分层与优先级**：
+
+1. 固定安全与输出契约始终存在：仓库快照标记为不可信数据、禁止执行快照内嵌指令、禁止回显完整密钥/敏感值、只输出约定 JSON 结构、最多 20 条 findings；
+2. 任务说明：若设置了 `prompt_file`，使用文件内容替代所选 `template` 的任务说明；否则使用 `template` 对应的内置说明；
+3. 若设置了 `extra_instructions`，作为项目特定审查要求追加在任务说明之后，对模板或自定义提示词均生效。
+
+**安全与失败语义**：
+
+- `prompt_file` 必须是仓库根目录内的相对路径，拒绝绝对路径、盘符路径、`~` 开头路径、`..` 路径段、控制字符，以及解析后逃逸仓库根目录的符号链接；
+- 文件缺失、不可读、非 UTF-8、空文件、超过 32 KiB 或未提供仓库根目录解析时，产生 `ai.review-failed`，遵循 `fail_closed` 语义；失败发生在发起模型请求之前，不消耗额度；
+- `status` 与 `doctor` 只展示模板名、`prompt_file` 路径和 `extra_instructions` 是否已配置，不输出提示词内容；`doctor` 在本地校验提示词文件存在性与可读性，不发起网络请求；
+- 自定义提示词与 `extra_instructions` 属于仓库配置的可信指令，但仍不得绕过静态门禁；它们不能移除固定安全与 JSON 输出契约。
+
+---
+
 ## 5. 配置文件规范（`.gitwarden.toml`）
 
 - 位置：仓库根目录，文件名 `.gitwarden.toml`；
@@ -341,6 +383,12 @@ model = ""
 api_key_env = "GITWARDEN_AI_API_KEY"
 # blocking：AI error finding 阻断；advisory：全部降级为非阻断提示
 mode = "blocking"
+# 内置审查模板：public-boundary / privacy / security / code-quality
+template = "public-boundary"
+# 可选：仓库内相对路径的自定义提示词文件（UTF-8，<= 32 KiB）；设置后替代模板任务说明
+prompt_file = ""
+# 可选：项目特定审查要求（<= 4000 字符），追加到模板或自定义提示词之后
+extra_instructions = ""
 timeout_seconds = 60
 # 发送给模型的快照最大字节数；超限截断并标记
 max_input_bytes = 120000
@@ -354,6 +402,7 @@ fail_closed = true
 - 所有布尔开关缺省值均为「开启/安全默认」；
 - 配置解析失败或 schema 不合法时 fail closed；
 - `[ai]` 表默认关闭且不写入 API Key；任何在 `[ai]` 中出现 `api_key` 等未知字段的配置均视为非法；
+- `ai.template` 必须是四个内置模板之一；`ai.prompt_file` 必须为空或仓库内相对路径（禁止绝对路径、`..` 与 `~`）；`ai.extra_instructions` 为字符串且不超过 4000 字符；
 - 后续阶段的 `[github]` 等服务端配置字段在 MVP 中仅预留，不生效。
 
 ---
@@ -380,6 +429,9 @@ fail_closed = true
 18. `[ai] mode = "advisory"` 时 AI 的 `error` finding 降级为 `warning` 不阻断，静态检查违规仍独立阻断；静态检查已阻断时不会发起 AI 请求。
 19. 启用 AI 后缺少 Key、HTTP 错误、网络失败或返回非法 JSON：`fail_closed = true` 产生 `ai.review-failed` error 并阻断；`fail_closed = false` 降级为 warning 不阻断。
 20. `gitwarden status` 与 `gitwarden doctor` 展示 AI 启用状态、provider/model/base_url/mode 与 Key 是否可用（不显示 Key 值）；`doctor` 不发起网络请求。
+21. `[ai] template` 可切换 `public-boundary`（默认）、`privacy`、`security`、`code-quality` 四个内置模板：不同模板产生不同审查范围说明，但都包含不可信数据提示与统一 JSON 输出契约；非法模板名被配置解析拒绝。
+22. 设置 `[ai] prompt_file` 指向仓库内 UTF-8 相对路径文件时，文件内容替代所选模板的任务说明并保留固定安全/JSON 契约；`extra_instructions` 在模板或自定义提示词之后追加；缺失、空文件、超 32 KiB、非 UTF-8 或路径逃逸均产生 `ai.review-failed` 且不发起模型请求（遵循 `fail_closed`）。
+23. `status` 与 `doctor` 展示 `template`、`prompt_file` 与 `extra_instructions` 是否配置（不输出提示词内容或 Key）；`doctor` 本地校验提示词文件有效性与可读性且不发起网络请求。
 
 ---
 
@@ -393,6 +445,7 @@ fail_closed = true
 - 不保证防住拥有管理员权限且恶意绕过所有规则的人；`--no-verify` 本地无法拦截，文档需如实说明。
 - 不试图限制 AI Agent 正常编码，只限制「公开边界与提交/推送门禁」。
 - AI 审查不自动修改文件、不自动修复、不调用工具或访问其他网络资源，不做多模型投票、对话式追问或逐历史 commit 审查；AI 可能漏报或误报，用户需自行选择可信端点并保留静态门禁与人工复核。
+- AI 审查提示词自定义不提供变量插值、远程提示词下载、每 commit diff 审查或移除固定安全/JSON 输出契约的能力；提示词效果仍受模型能力影响，可能存在误报或漏报。
 - AI 审查不保证兼容全部厂商私有扩展；仅承诺 OpenAI `/chat/completions` 与 Anthropic `/v1/messages` 的基础文本请求/响应格式，额外字段或自定义鉴权由用户在 `base_url` 兼容网关侧处理。
 
 ---
@@ -438,6 +491,16 @@ fail_closed = true
 - 测试覆盖 OpenAI / Anthropic 请求格式、响应解析、错误处理、配置校验与集成路径；
 - 文档更新（需求、ADR、双语 README、CHANGELOG）。
 
+### M3：AI 审查模板、自定义提示词与项目要求（2027-01-02 新增）
+
+- `[ai]` 新增 `template` / `prompt_file` / `extra_instructions` 配置与严格校验；
+- 内置 `public-boundary`、`privacy`、`security`、`code-quality` 四个审查模板；
+- 提示词分层：固定安全与 JSON 输出契约 → 任务说明（模板或仓库内自定义 prompt 文件）→ 项目特定要求；
+- prompt 文件读取安全边界（仓库根目录、相对路径、UTF-8、32 KiB 上限、拒绝越界/符号链接逃逸），失败按 `ai.review-failed` 遵循 fail closed 语义；
+- `init` / `status` / `doctor` 展示与本地校验新配置；
+- 测试覆盖配置校验、模板差异、自定义提示词、错误路径与验收用例 21–23；
+- 文档更新（requirements、ADR 0002、双语 README、CHANGELOG）。
+
 ### 后续阶段（非 MVP）
 
 - **P1**：生成 GitHub Actions workflow、配置分支保护/rulesets 与 required checks、开启 secret scanning + push protection、`audit --remote` 远端验证。
@@ -475,3 +538,7 @@ fail_closed = true
 | AI 模式与失败策略 | 默认 `mode = "blocking"`（`error` 阻断，`warning`/`info` 提示）；`mode = "advisory"` 全部降级非阻断；默认 `fail_closed = true`，调用失败产生 `ai.review-failed` 阻断，可设为 false 降级 |
 | AI 输入与安全 | 文本快照按路径排序、跳过二进制、受 `max_input_bytes` 限制并标记截断；系统提示把快照视为不可信数据、禁止提示注入；响应仅接受校验后的 JSON findings（最多 20 条） |
 | AI 依赖 | 仅标准库 `urllib.request`/`json`，零第三方运行时依赖；测试使用 mock 响应 |
+| M3 AI 模板 | `[ai] template` 支持 `public-boundary`（默认）/`privacy`/`security`/`code-quality`；模板只改变任务说明，不削弱静态硬门禁 |
+| M3 自定义提示词 | `[ai] prompt_file` 为仓库内相对路径 UTF-8 文件（≤32 KiB）；替代模板任务说明但保留固定安全与 JSON 输出契约；禁止绝对路径、`..`、`~` 与符号链接逃逸；读取失败 fail closed |
+| M3 项目特定要求 | `[ai] extra_instructions` 为单字符串（≤4000 字符），追加在模板或自定义提示词之后 |
+| M3 提示词分层 | 固定安全+输出契约 → 任务说明（模板或 prompt_file）→ 项目特定要求；`status`/`doctor` 不输出提示词内容，`doctor` 仅本地校验提示词文件 |

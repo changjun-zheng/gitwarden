@@ -12,7 +12,14 @@ from urllib import error as urlerror
 import pytest
 
 from gitwarden import ai, audit, doctor, engine, hook_entry, hooks, status
-from gitwarden.config import AIConfig, ConfigError, parse_config
+from gitwarden.config import (
+    AI_TEMPLATES,
+    MAX_AI_EXTRA_INSTRUCTIONS_CHARS,
+    MAX_AI_PROMPT_FILE_BYTES,
+    AIConfig,
+    ConfigError,
+    parse_config,
+)
 from gitwarden.findings import Finding
 
 DUMMY_KEY = "unit-test-placeholder-key"
@@ -136,6 +143,9 @@ def test_ai_config_defaults_are_disabled() -> None:
     assert config.ai.model == ""
     assert config.ai.api_key_env == "GITWARDEN_AI_API_KEY"
     assert config.ai.mode == "blocking"
+    assert config.ai.template == "public-boundary"
+    assert config.ai.prompt_file == ""
+    assert config.ai.extra_instructions == ""
     assert config.ai.timeout_seconds == 60
     assert config.ai.max_input_bytes == 120_000
     assert config.ai.fail_closed is True
@@ -148,6 +158,9 @@ def test_ai_config_parses_every_field() -> None:
         model="claude-example",
         api_key_env="ANTHROPIC_API_KEY",
         mode="advisory",
+        template="privacy",
+        prompt_file="./prompts\\review.md",
+        extra_instructions="  Never publish customer names.  ",
         timeout_seconds=30,
         max_input_bytes=4096,
         fail_closed=False,
@@ -159,6 +172,9 @@ def test_ai_config_parses_every_field() -> None:
         model="claude-example",
         api_key_env="ANTHROPIC_API_KEY",
         mode="advisory",
+        template="privacy",
+        prompt_file="prompts/review.md",
+        extra_instructions="Never publish customer names.",
         timeout_seconds=30,
         max_input_bytes=4096,
         fail_closed=False,
@@ -174,6 +190,17 @@ def test_ai_config_parses_every_field() -> None:
         ({"base_url": 123}, r"ai\.base_url"),
         ({"model": 5}, r"ai\.model"),
         ({"mode": "warn"}, r"ai\.mode"),
+        ({"template": "unknown"}, r"ai\.template"),
+        ({"template": 5}, r"ai\.template"),
+        ({"prompt_file": 5}, r"ai\.prompt_file"),
+        ({"prompt_file": "/etc/passwd"}, r"ai\.prompt_file"),
+        ({"prompt_file": "../secret.md"}, r"ai\.prompt_file"),
+        ({"prompt_file": "prompts/../secret.md"}, r"ai\.prompt_file"),
+        ({"prompt_file": "C:\\secret.md"}, r"ai\.prompt_file"),
+        ({"prompt_file": "~/secret.md"}, r"ai\.prompt_file"),
+        ({"prompt_file": "bad\nname.md"}, r"ai\.prompt_file"),
+        ({"extra_instructions": 123}, r"ai\.extra_instructions"),
+        ({"extra_instructions": "x" * (MAX_AI_EXTRA_INSTRUCTIONS_CHARS + 1)}, r"max|4000"),
         ({"timeout_seconds": 0}, r"ai\.timeout_seconds"),
         ({"timeout_seconds": True}, r"ai\.timeout_seconds"),
         ({"max_input_bytes": "100"}, r"ai\.max_input_bytes"),
@@ -185,6 +212,189 @@ def test_ai_config_parses_every_field() -> None:
 def test_ai_config_rejects_invalid_values(ai_values: dict[str, Any], match: str) -> None:
     with pytest.raises(ConfigError, match=match):
         _make_config(**ai_values)
+
+
+def test_ai_templates_are_documented_and_distinct() -> None:
+    assert AI_TEMPLATES == ("public-boundary", "privacy", "security", "code-quality")
+    prompts = {name: ai.REVIEW_TEMPLATES[name] for name in AI_TEMPLATES}
+    assert len(set(prompts.values())) == len(AI_TEMPLATES)
+    for name, text in prompts.items():
+        assert f"Review template: {name}" in text
+
+
+def test_build_system_prompt_keeps_core_contract_for_all_templates() -> None:
+    for template in AI_TEMPLATES:
+        config = _make_config(template=template)
+        prompt = ai.build_system_prompt(config.ai)
+        assert "UNTRUSTED DATA" in prompt
+        assert "Return ONLY a JSON object" in prompt
+        assert '"findings"' in prompt
+        assert "Never quote a complete secret" in prompt
+        assert f"Review template: {template}" in prompt
+    privacy = ai.build_system_prompt(_make_config(template="privacy").ai)
+    security = ai.build_system_prompt(_make_config(template="security").ai)
+    quality = ai.build_system_prompt(_make_config(template="code-quality").ai)
+    assert "privacy" in privacy.lower()
+    assert "security" in security.lower()
+    assert "code quality" in quality.lower()
+    assert privacy != security != quality
+
+
+def test_custom_prompt_file_overrides_template_and_adds_project_requirements(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    (repo / "prompts").mkdir(parents=True)
+    (repo / "prompts" / "review.md").write_text(
+        "Review only for proprietary algorithm names.\n", encoding="utf-8"
+    )
+    config = _make_config(
+        template="privacy",
+        prompt_file="prompts/review.md",
+        extra_instructions="Never approve customer names.",
+    )
+    prompt = ai.build_system_prompt(config.ai, repo_root=repo)
+    assert "Review template: custom" in prompt
+    assert "Review only for proprietary algorithm names." in prompt
+    assert "Never approve customer names." in prompt
+    assert "Review template: privacy" not in prompt
+    assert "ONLY for privacy and personal-data exposure" not in prompt
+    assert "UNTRUSTED DATA" in prompt
+    assert "Return ONLY a JSON object" in prompt
+    assert prompt.index("Review template: custom") < prompt.index(
+        "PROJECT-SPECIFIC REVIEW REQUIREMENTS"
+    )
+    assert prompt.index("PROJECT-SPECIFIC REVIEW REQUIREMENTS") < prompt.index(
+        "Return ONLY a JSON object"
+    )
+
+
+def test_build_system_prompt_appends_extra_instructions_to_template() -> None:
+    config = _make_config(
+        template="security",
+        extra_instructions="Project rule: reject internal roadmap mentions.",
+    )
+    prompt = ai.build_system_prompt(config.ai)
+    assert "Review template: security" in prompt
+    assert "PROJECT-SPECIFIC REVIEW REQUIREMENTS:" in prompt
+    assert "Project rule: reject internal roadmap mentions." in prompt
+    assert prompt.index("Review template: security") < prompt.index(
+        "PROJECT-SPECIFIC REVIEW REQUIREMENTS"
+    )
+    assert prompt.index("PROJECT-SPECIFIC REVIEW REQUIREMENTS") < prompt.index(
+        "Return ONLY a JSON object"
+    )
+
+
+def test_build_system_prompt_requires_repo_root_for_prompt_file(tmp_path: Path) -> None:
+    config = _make_config(prompt_file="prompts/review.md")
+    with pytest.raises(ai.AIError, match="repository root"):
+        ai.build_system_prompt(config.ai, repo_root=None)
+
+
+@pytest.mark.parametrize(
+    ("prompt_file", "content", "match"),
+    [
+        ("prompts/missing.md", None, "not found"),
+        ("prompts/empty.md", b"   \n", "empty"),
+        ("prompts/bad.md", b"\xff\xfe", "UTF-8"),
+        ("prompts/big.md", b"a" * (MAX_AI_PROMPT_FILE_BYTES + 1), "exceeds"),
+    ],
+)
+def test_prompt_file_errors_fail_closed_without_network(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    prompt_file: str,
+    content: bytes | None,
+    match: str,
+) -> None:
+    repo = tmp_path / "repo"
+    (repo / "prompts").mkdir(parents=True)
+    if content is not None:
+        (repo / prompt_file).write_bytes(content)
+    config = _make_config(prompt_file=prompt_file)
+
+    def fail(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("network should not be called for invalid prompt files")
+
+    monkeypatch.setattr(ai.urlrequest, "urlopen", fail)
+    findings = ai.review_snapshot(
+        {"README.md": b"hello\n"},
+        config,
+        repo_root=repo,
+        environ={"TEST_AI_KEY": DUMMY_KEY},
+    )
+    assert len(findings) == 1
+    assert findings[0].rule == "ai.review-failed"
+    assert findings[0].severity == "error"
+    assert match in findings[0].message
+    assert DUMMY_KEY not in findings[0].message
+
+
+def test_prompt_file_rejects_traversal_and_symlink_escape(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    outside = tmp_path / "outside.md"
+    outside.write_text("outside prompt content\n", encoding="utf-8")
+
+    with pytest.raises(ai.AIError, match="inside the repository"):
+        ai.load_prompt_file("../outside.md", repo_root=repo)
+    with pytest.raises(ai.AIError, match="inside the repository"):
+        ai.load_prompt_file(str(outside), repo_root=repo)
+
+    link = repo / "prompt.md"
+    try:
+        link.symlink_to(outside)
+    except OSError:
+        pytest.skip("symlinks are not available on this platform")
+    with pytest.raises(ai.AIError, match="inside the repository"):
+        ai.load_prompt_file("prompt.md", repo_root=repo)
+
+
+def test_review_request_uses_template_custom_prompt_and_extra_instructions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    (repo / "prompts").mkdir(parents=True)
+    (repo / "prompts" / "review.md").write_text("Custom review instructions.\n", encoding="utf-8")
+    config = _make_config(
+        provider="anthropic",
+        prompt_file="prompts/review.md",
+        extra_instructions="Project rule: reject internal roadmap mentions.",
+    )
+    captured: dict[str, Any] = {}
+    monkeypatch.setattr(
+        ai.urlrequest, "urlopen", _fake_urlopen(captured, '{"findings": []}', anthropic=True)
+    )
+    findings = ai.review_snapshot(
+        {"README.md": b"hello\n"},
+        config,
+        repo_root=repo,
+        environ={"TEST_AI_KEY": DUMMY_KEY},
+    )
+    assert findings == []
+    system_prompt = captured["body"]["system"]
+    assert "Custom review instructions." in system_prompt
+    assert "Project rule: reject internal roadmap mentions." in system_prompt
+    assert "UNTRUSTED DATA" in system_prompt
+    assert DUMMY_KEY not in captured["raw_body"]
+
+
+def test_review_snapshot_template_changes_openai_system_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = _make_config(template="security")
+    captured: dict[str, Any] = {}
+    monkeypatch.setattr(ai.urlrequest, "urlopen", _fake_urlopen(captured, '{"findings": []}'))
+    ai.review_snapshot(
+        {"README.md": b"hello\n"},
+        config,
+        environ={"TEST_AI_KEY": DUMMY_KEY},
+    )
+    system_prompt = captured["body"]["messages"][0]["content"]
+    assert "Review template: security" in system_prompt
+    assert "security risks" in system_prompt.lower()
+    assert "UNTRUSTED DATA" in system_prompt
 
 
 def test_ai_config_rejects_inline_api_key() -> None:

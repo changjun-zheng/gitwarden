@@ -205,13 +205,14 @@ def check_hooks(repo_root: Path) -> CheckResult:
     )
 
 
-def check_ai(config: config_module.Config) -> CheckResult:
-    """Check optional AI review settings and API key availability.
+def check_ai(config: config_module.Config, *, repo_root: Path | None = None) -> CheckResult:
+    """Check optional AI review settings, prompt file, and API key availability.
 
     The check is local only; it does not make a network request or spend tokens.
 
     Args:
         config: Validated repository configuration.
+        repo_root: Optional repository root used to validate ``ai.prompt_file``.
 
     Returns:
         A diagnostic result describing whether AI review is ready to run.
@@ -226,19 +227,40 @@ def check_ai(config: config_module.Config) -> CheckResult:
         settings = ai.resolve_settings(config.ai, require_key=False)
     except ai.AIError as exc:
         return CheckResult("ai", STATUS_FAIL, f"invalid AI review settings: {exc}")
+    if config.ai.template not in ai.REVIEW_TEMPLATES:
+        templates = ", ".join(ai.REVIEW_TEMPLATES)
+        return CheckResult(
+            "ai",
+            STATUS_FAIL,
+            f"invalid AI review settings: ai.template must be one of: {templates}",
+        )
+    if config.ai.prompt_file:
+        try:
+            ai.load_prompt_file(config.ai.prompt_file, repo_root=repo_root)
+        except ai.AIError as exc:
+            return CheckResult("ai", STATUS_FAIL, f"invalid AI prompt file: {exc}")
+    extras: list[str] = []
+    if config.ai.prompt_file:
+        extras.append(f"prompt_file={config.ai.prompt_file}")
+    if config.ai.extra_instructions:
+        extras.append("extra_instructions=configured")
+    extra_suffix = f", {', '.join(extras)}" if extras else ""
+    context = (
+        f"enabled ({settings.provider}, model={settings.model}, base_url={settings.base_url}, "
+        f"mode={settings.mode}, template={config.ai.template}{extra_suffix}"
+    )
     if not settings.api_key:
         status = STATUS_FAIL if config.ai.fail_closed else STATUS_WARN
         return CheckResult(
             "ai",
             status,
-            f"enabled ({settings.provider}, model={settings.model}) but no API key found — "
+            f"{context}) but no API key found — "
             f"set {config.ai.api_key_env} or write the key to {locations.ai_key_path()}",
         )
     return CheckResult(
         "ai",
         STATUS_OK,
-        f"enabled ({settings.provider}, model={settings.model}, base_url={settings.base_url}, "
-        f"mode={settings.mode}, key via {settings.key_source})",
+        f"{context}, key via {settings.key_source})",
     )
 
 
@@ -280,7 +302,7 @@ def run_doctor(cwd: Path | None = None) -> list[CheckResult]:
 
     results.append(CheckResult("config", STATUS_OK, f"valid: {config_path}"))
     results.append(check_identifiers(config))
-    results.append(check_ai(config))
+    results.append(check_ai(config, repo_root=repo_root))
     results.append(check_launcher())
     results.append(check_hooks(repo_root))
     results.append(check_gitleaks(required=config.secrets.gitleaks == "required"))

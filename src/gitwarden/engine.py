@@ -178,13 +178,15 @@ def _run_pre_push_check(command: str, repo: Path) -> Finding | None:
     return None
 
 
-def _maybe_ai_review(files: Mapping[str, bytes], config: Config, findings: list[Finding]) -> None:
+def _maybe_ai_review(
+    files: Mapping[str, bytes], config: Config, findings: list[Finding], *, repo_root: Path
+) -> None:
     """Append AI findings only when enabled and the static layer has no blocker."""
     if not config.ai.enabled or not files:
         return
     if any(finding.blocking for finding in findings):
         return
-    findings.extend(ai.review_snapshot(files, config))
+    findings.extend(ai.review_snapshot(files, config, repo_root=repo_root))
 
 
 def check_pre_commit(repo: Path) -> HookReport:
@@ -197,7 +199,7 @@ def check_pre_commit(repo: Path) -> HookReport:
     config = load_repo_config(repo)
     files = git.index_files(repo)
     findings = scan_snapshot(files, config)
-    _maybe_ai_review(files, config, findings)
+    _maybe_ai_review(files, config, findings, repo_root=repo)
     return HookReport(protected=True, findings=tuple(findings))
 
 
@@ -263,5 +265,5 @@ def check_pre_push(repo: Path, stdin_text: str) -> HookReport:
         failure = _run_pre_push_check(command, repo)
         if failure is not None:
             findings.append(failure)
-    _maybe_ai_review(review_files, config, findings)
+    _maybe_ai_review(review_files, config, findings, repo_root=repo)
     return HookReport(protected=True, findings=tuple(findings))

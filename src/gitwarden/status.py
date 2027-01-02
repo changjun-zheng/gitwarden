@@ -69,9 +69,16 @@ def _ai_summary(config: Config | None) -> str:
         key_state = f"key present via {settings.key_source}"
     else:
         key_state = f"key missing (set {config.ai.api_key_env} or save {locations.ai_key_path()})"
+    extras: list[str] = []
+    if config.ai.prompt_file:
+        extras.append(f"prompt_file={config.ai.prompt_file}")
+    if config.ai.extra_instructions:
+        extras.append("extra_instructions=configured")
+    extra_suffix = f", {', '.join(extras)}" if extras else ""
     return (
         f"enabled ({settings.provider}, model={settings.model}, "
-        f"base_url={settings.base_url}, mode={settings.mode}, {key_state})"
+        f"base_url={settings.base_url}, mode={settings.mode}, "
+        f"template={config.ai.template}{extra_suffix}, {key_state})"
     )
 
 

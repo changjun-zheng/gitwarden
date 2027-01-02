@@ -116,6 +116,9 @@ def test_render_config_roundtrips_through_parser() -> None:
     assert config.secrets.builtin is True
     assert config.secrets.gitleaks == "auto"
     assert config.checks.pre_push == ()
+    assert config.ai.template == "public-boundary"
+    assert config.ai.prompt_file == ""
+    assert config.ai.extra_instructions == ""
 
 
 def test_init_local_creates_config_template_and_hooks(tmp_path: Path) -> None:

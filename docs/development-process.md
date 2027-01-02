@@ -285,13 +285,23 @@ LICENSE
 | M2-4 | 状态与诊断 | `status` / `doctor` 展示 AI 就绪状态（不泄露 Key、不发网络请求） | M2-1 |
 | M2-5 | 测试、文档与发布 | mock HTTP 测试覆盖、需求 §4.13、ADR 0001、双语 README、CHANGELOG、验收用例 16–20 通过、发布 `v0.2.0` | M2-3, M2-4 |
 
-**建议开发顺序**：`M0-1 → M0-2 / M0-3 → M0-4 / M0-5 → M1-1 与 M1-2 / M1-3 可并行 → M1-4 → M1-5 → M1-6 → M1-7 → M1-8 → M1-9 → M1-10 → M2-1 → M2-2 → M2-3 → M2-4 → M2-5`。
+**M3 AI 审查模板、自定义提示词与项目要求（2027-01-02 新增）**：
+
+| 编号 | 工作项 | 交付物 / 完成标准 | 依赖 |
+|---|---|---|---|
+| M3-1 | 模板与提示词配置 | `[ai]` 增加 `template` / `prompt_file` / `extra_instructions` 及严格校验；`init` 生成默认字段 | M2-1 |
+| M3-2 | 提示词分层与模板 | 四个内置模板；prompt 文件安全加载（仓库内相对路径、UTF-8、32 KiB、拒绝逃逸/空文件），失败按 `ai.review-failed` fail closed；项目要求追加 | M3-1, M2-2 |
+| M3-3 | 状态与诊断 | `status` / `doctor` 展示模板、提示词文件与项目要求是否配置（不输出提示词内容或 Key）；`doctor` 本地校验 prompt 文件 | M3-1 |
+| M3-4 | 测试与文档 | 单测/验收用例 21–23、mock HTTP 覆盖模板/自定义提示词/错误路径；requirements §4.14、ADR 0002、双语 README、CHANGELOG | M3-2, M3-3 |
+
+**建议开发顺序**：`M0-1 → M0-2 / M0-3 → M0-4 / M0-5 → M1-1 与 M1-2 / M1-3 可并行 → M1-4 → M1-5 → M1-6 → M1-7 → M1-8 → M1-9 → M1-10 → M2-1 → M2-2 → M2-3 → M2-4 → M2-5 → M3-1 → M3-2 → M3-3 → M3-4`。
 
 **里程碑出口标准**：
 
 - **M0 出口**：可编辑安装；`gitwarden --help` 正常；配置校验有测试；`doctor` 可用；CI 在 Windows / macOS / Linux 全绿。
 - **M1 出口**：`docs/requirements.md` 第 6 节 15 条验收用例全部通过（尽量自动化）；三平台钩子行为一致；dogfooding 生效；`v0.1.0` 发布。
 - **M2 出口**：`docs/requirements.md` 第 6 节验收用例 16–20 通过（mock HTTP，不访问真实模型）；`status` / `doctor` 正确展示 AI 状态且不泄露 Key；双语文档与 ADR 更新；`v0.2.0` 发布。
+- **M3 出口**：`docs/requirements.md` 第 6 节验收用例 21–23 通过（mock HTTP，不访问真实模型）；模板/自定义提示词/错误路径测试覆盖；`status` / `doctor` 展示新配置且不泄露提示词内容或 Key；双语文档与 ADR 0002 更新。
 
 ### 8.2 MVP 明确不做（Out of Scope）
 
@@ -309,7 +319,8 @@ LICENSE
 - MVP 不发布 npm 包（仅预留空闲包名）；
 - 不提供中文 CLI 输出（文档双语的 README 即可）；
 - 不限制 AI Agent 正常编码，只限制公开边界与提交 / 推送门禁；
-- M2 的 AI 审查不做自动修复、多模型投票、Agent 工具调用、历史逐 commit 审查，也不新增第三方运行时依赖。
+- M2 的 AI 审查不做自动修复、多模型投票、Agent 工具调用、历史逐 commit 审查，也不新增第三方运行时依赖；
+- M3 的提示词自定义不提供变量插值、远程提示词下载、每 commit diff 审查，且不能移除固定安全/JSON 输出契约。
 
 ### 8.3 范围变更控制
 
