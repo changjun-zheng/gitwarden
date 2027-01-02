@@ -18,6 +18,7 @@ GitWarden 把仓库卫生规则变成可执行、可验证的硬门禁：路径�
 
 - **`gitwarden init`** —— 扫描已跟踪文件并剔除内置内部产物（`openspec/`、`AGENTS.md`、`CLAUDE.md`、`.cursor/`、`.idea/`、`*.iml`）后生成 `.gitwarden.toml`，创建词表模板、写入启动器，并安装全局（默认）或仓库级（`--local`）钩子；原钩子会被链式调用，pre-push 的 stdin 也会完整传递。
 - **`gitwarden audit`** —— 本地审计（`--local`）检查跟踪路径、文件内容、钩子安装状态与绕过记录；历史审计（`--history`）扫描所有 commit 的变更路径、提交作者/提交者邮箱与新增行；`--json` 输出稳定的机器可读结构（含 `next_steps` 修复建议），文本输出末尾包含 `Next steps:` 提示。启用 `[ai]` 后，`--local` 在静态检查通过后追加 AI 审查。
+- **`gitwarden guide`** —— 使用 `[ai]` 配置的模型理解项目，并基于模型已知的同类开源项目对比典型公开结构，给出哪些文件应公开、需复核或留在本地的建议；调用模型前必须先通过静态隐私/密钥预检，路径白名单发现不阻断 guide；支持 `--json`。
 - **`gitwarden status`** —— 展示配置合法性、当前生效的策略等级与来源、最近等级变更、钩子安装方式、启动器状态、词表文件、gitleaks 可用性、AI 审查就绪状态（不显示 Key 值）与最近绕过记录。
 - **`gitwarden doctor`** —— 检查 Python、Git、POSIX shell（Windows 为 Git Bash）、配置、策略解析、词表文件、AI 审查本地就绪状态、启动器解释器、已安装钩子文件与可选 gitleaks；不发起网络请求。
 - **`gitwarden discover`** —— 只读扫描目录树（默认用户主目录）中的 Git 仓库，报告生效等级/来源、配置合法性、钩子覆盖情况与仓库本地 `core.hooksPath` 覆盖；支持 `--max-depth` 和 `--json`。
@@ -45,6 +46,7 @@ uv run gitwarden doctor
 ```text
 gitwarden init [--local] [--yes]
 gitwarden audit [--local] [--history] [--json]
+gitwarden guide [--json]
 gitwarden status
 gitwarden doctor
 gitwarden discover [PATH] [--max-depth N] [--json]
@@ -53,6 +55,19 @@ gitwarden uninstall
 ```
 
 退出码：`0` 通过；`1` 发现违规或检查失败；`2` 用法或环境错误。
+
+## AI 开源引导
+
+在开源前运行 `gitwarden guide`（需要在 `.gitwarden.toml` 中设置 `[ai] enabled = true` 并配置模型与 API Key）：
+
+```bash
+gitwarden guide          # 可读的项目理解与公开边界建议
+gitwarden guide --json   # 稳定的机器可读报告
+```
+
+guide 会先对已跟踪文件执行静态隐私与密钥预检。存在阻断项时只输出阻断项与修复建议，不发起模型请求；路径白名单发现（如 `docs/`）不会阻断 guide，因为判断这些路径是否应该公开正是它的用途。
+
+预检通过后，模型会输出项目简介、2–4 个相似开源项目（来自模型已有知识，不实时抓取 GitHub）、典型公开布局、逐路径建议（`public` / `review` / `keep-local`）以及 README 改进建议。guide 输出仅作建议，不会修改文件，也不会参与提交阻断。
 
 ## 配置（`.gitwarden.toml`）
 

@@ -119,6 +119,11 @@ def build_next_steps(findings: tuple[Finding, ...] | list[Finding]) -> tuple[str
             "Replace personal commit emails with a GitHub noreply address and rewrite "
             "existing commits before publishing (for example with git filter-repo --mailmap)."
         )
+    if "privacy.identifiers-missing" in rules:
+        add(
+            "Create the local identifiers file (run 'gitwarden init') or set "
+            "privacy.block_identifiers = false, then re-run the check."
+        )
     if any(
         finding.rule.startswith("privacy.")
         and finding.rule != "privacy.commit-email"

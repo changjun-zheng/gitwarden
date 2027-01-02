@@ -8,7 +8,7 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from gitwarden import __version__, discover, policy
+from gitwarden import __version__, discover, guide, policy
 from gitwarden import hooks as hooks_module
 from gitwarden.audit import format_report, run_audit
 from gitwarden.config import POLICY_LEVELS, ConfigError
@@ -56,6 +56,25 @@ def _cmd_audit(args: argparse.Namespace) -> int:
     else:
         print(format_report(report))
     return report.exit_code
+
+
+def _cmd_guide(args: argparse.Namespace) -> int:
+    """Handle the ``guide`` command."""
+    try:
+        repo = find_repo_root()
+    except GitError as exc:
+        print(f"gitwarden guide: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        report = guide.generate_guide(repo)
+    except guide.GuideError as exc:
+        print(f"gitwarden guide: {exc}", file=sys.stderr)
+        return EXIT_FAILURE
+    if args.json:
+        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(guide.format_guide(report))
+    return EXIT_OK if report.ok else EXIT_FAILURE
 
 
 def _cmd_status(_args: argparse.Namespace) -> int:
@@ -181,6 +200,7 @@ def _cmd_uninstall(_args: argparse.Namespace) -> int:
 _HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "init": _cmd_init,
     "audit": _cmd_audit,
+    "guide": _cmd_guide,
     "status": _cmd_status,
     "doctor": _cmd_doctor,
     "discover": _cmd_discover,
@@ -237,6 +257,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="Scan every commit in the repository history",
     )
     audit_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON output",
+    )
+
+    guide_parser = subparsers.add_parser(
+        "guide",
+        help="Get AI advice on what belongs in a public repository",
+        description=(
+            "Use the configured AI provider to explain the project, compare it with "
+            "similar open-source projects, and suggest which files should be public "
+            "or kept local. Static privacy/secret checks run before any model request."
+        ),
+    )
+    guide_parser.add_argument(
         "--json",
         action="store_true",
         help="Emit machine-readable JSON output",

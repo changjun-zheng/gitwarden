@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Commit author/committer email check (`privacy.block_commit_emails`, default `true`) scans history and `pre-push`; personal emails produce masked `privacy.commit-email` findings (blocking at `standard`), while GitHub noreply, placeholder domains, and `privacy.emails_allowlist` are allowed.
 - `gitwarden audit` now emits actionable `next_steps` in JSON and a `Next steps:` block in text, distinguishing current-tree issues from history residue and reminding users to rotate secrets and rewrite history before publishing.
 - Requirements §4.3 / §4.8 / §4.15 / §5 / §6, ADR `docs/adr/0004-standard-artifact-guard-and-commit-privacy.md`, bilingual README updates, and acceptance test 28.
+- `gitwarden guide [--json]` AI open-source advisor: runs static privacy/secret preflight (path allowlist findings do not block), then asks the configured OpenAI/Anthropic-compatible model to explain the project, compare similar open-source layouts from model knowledge, and return per-path `public`/`review`/`keep-local` suggestions plus README advice.
+- `ai.complete_prompt` shared provider call; fixed guide prompt/JSON contract independent of review templates and `prompt_file`; bounded parsing (summary, similar projects, typical layout, suggestions, README suggestions); exit codes `0`/`1`/`2` and stable guide JSON schema.
+- Requirements §4.19, ADR `docs/adr/0005-ai-open-source-guide.md`, bilingual README guide sections, and acceptance test 29.
 
 ## [0.2.0] - 2027-01-02
 

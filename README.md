@@ -18,6 +18,7 @@ GitWarden turns repository hygiene rules into hard, verifiable gates: path allow
 
 - **`gitwarden init`** — generate `.gitwarden.toml` from tracked files after excluding built-in internal artifacts (`openspec/`, `AGENTS.md`, `CLAUDE.md`, `.cursor/`, `.idea/`, `*.iml`), create the identifiers template, write a launcher, and install hooks globally (default) or with `--local`. Existing hooks are chained and receive pre-push stdin correctly.
 - **`gitwarden audit`** — audit tracked paths, file content, hook installation, and bypass records (`--local`), scan every commit's changed paths, author/committer emails, and added lines (`--history`), and emit stable machine-readable output (`--json`, including `next_steps` remediation guidance). Text output ends with a `Next steps:` block. With `[ai] enabled = true`, `--local` also runs AI review after static checks pass.
+- **`gitwarden guide`** — use the configured `[ai]` provider to explain the project, compare its expected public layout with similar well-known open-source projects from model knowledge, and suggest which files should be public, reviewed, or kept local. Static privacy/secret preflight must pass first; path allowlist findings do not block guide. Supports `--json`.
 - **`gitwarden status`** — show configuration validity, effective policy level and source, recent level changes, hook installation mode, launcher state, identifiers file, gitleaks availability, AI review readiness (without revealing key values), and recent bypass records.
 - **`gitwarden doctor`** — check Python, Git, POSIX shell (Git Bash on Windows), config, policy resolution, identifiers file, launcher interpreter, installed hook files, optional gitleaks, and local AI review readiness (no network request).
 - **`gitwarden discover`** — scan a directory tree (the user home directory by default) for Git repositories without modifying anything, reporting effective policy level/source, config validity, hook coverage, and repository-local `core.hooksPath` overrides. Supports `--max-depth` and `--json`.
@@ -45,6 +46,7 @@ Hook commands:
 ```text
 gitwarden init [--local] [--yes]
 gitwarden audit [--local] [--history] [--json]
+gitwarden guide [--json]
 gitwarden status
 gitwarden doctor
 gitwarden discover [PATH] [--max-depth N] [--json]
@@ -53,6 +55,19 @@ gitwarden uninstall
 ```
 
 Exit codes: `0` pass, `1` violations or failed checks, `2` usage or environment errors.
+
+## AI open-source guide
+
+Run `gitwarden guide` before opening a repository (requires `[ai] enabled = true` in `.gitwarden.toml` and a configured model/API key):
+
+```bash
+gitwarden guide          # readable project summary and public-boundary advice
+gitwarden guide --json   # stable machine-readable report
+```
+
+The guide first runs static privacy and secret checks over tracked files. If blocking findings exist, it prints them with next steps and makes no model request. Path allowlist findings do not block the guide because deciding whether `docs/` or other tracked paths belong in public is the point of the command.
+
+When preflight passes, the model returns a short project summary, 2–4 similar open-source projects (from model knowledge, not live GitHub lookups), a typical public layout, per-path suggestions tagged `public`, `review`, or `keep-local`, and README suggestions. Guide output is advisory only and never modifies files or blocks commits.
 
 ## Configuration (`.gitwarden.toml`)
 
