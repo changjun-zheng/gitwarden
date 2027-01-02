@@ -37,7 +37,8 @@ disallowed. The new guard must therefore be narrow and safe for all repositories
 2. **Commit identity check (`privacy.commit-email`)**
    - Add `[privacy] block_commit_emails` (default `true`).
    - Scan author and committer emails in `audit --history` and `pre-push`.
-   - Allow GitHub noreply addresses (`*@users.noreply.github.com`), RFC 2606
+   - Allow GitHub noreply addresses (`*@users.noreply.github.com` and the
+     `noreply` mailbox at `github.com` used by GitHub-generated merge commits), RFC 2606
      placeholder domains (`example.com/net/org`, `.invalid`, `.test`, `.example`),
      and configured `privacy.emails_allowlist` entries.
    - Report the address masked (`mask_value`) and keep this finding blocking at

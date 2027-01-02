@@ -10,7 +10,9 @@ from gitwarden.config import PrivacyConfig
 from gitwarden.findings import SEVERITY_ERROR, Finding, mask_value
 
 EMAIL_PATTERN = re.compile(r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?![\w.-])")
-_GITHUB_NOREPLY_PATTERN = re.compile(r"^[^@\s]+@users\.noreply\.github\.com$", re.IGNORECASE)
+_GITHUB_NOREPLY_PATTERN = re.compile(
+    r"^(?:[^@\s]+@users\.noreply\.github\.com|no-?reply@github\.com)$", re.IGNORECASE
+)
 _PLACEHOLDER_EMAIL_DOMAINS = frozenset({"example.com", "example.org", "example.net"})
 _PLACEHOLDER_EMAIL_SUFFIXES: tuple[str, ...] = (".invalid", ".test", ".example")
 

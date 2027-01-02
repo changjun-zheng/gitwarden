@@ -185,6 +185,7 @@ def test_scan_commit_identities_allows_noreply_placeholder_and_allowlist() -> No
     for email in (
         "123456+developer" + "@" + "users.noreply.github.com",
         "developer" + "@" + "users.noreply.github.com",
+        "noreply" + "@" + "github.com",
         "dev" + "@" + "example.invalid",
         "dev" + "@" + "example.com",
         "dev" + "@" + "acme.com",
