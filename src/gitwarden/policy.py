@@ -364,7 +364,10 @@ def resolve_guard(
 
 
 def _blocks_in_standard(finding: Finding) -> bool:
-    return finding.rule.startswith(("secrets.", "git."))
+    """Return whether a finding keeps blocking at the ``standard`` level."""
+    if finding.rule.startswith(("secrets.", "git.")):
+        return True
+    return finding.rule in {"path.internal-artifact", "privacy.commit-email"}
 
 
 def apply_level(findings: Sequence[Finding], level: str) -> list[Finding]:

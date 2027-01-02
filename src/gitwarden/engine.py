@@ -8,7 +8,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from gitwarden import ai, git, paths, policy, privacy, secrets
+from gitwarden import ai, boundary, git, paths, policy, privacy, secrets
 from gitwarden.config import Config
 from gitwarden.findings import SEVERITY_ERROR, Finding
 
@@ -78,19 +78,17 @@ def _path_findings(
     *,
     deleted: Iterable[str] = (),
 ) -> list[Finding]:
-    disallowed = policy.disallowed(candidates, deleted=deleted)
-    return [
-        Finding(
-            rule="path.not-allowed",
-            severity=SEVERITY_ERROR,
-            path=path,
-            message=(
-                f'path "{path}" is not allowed by [paths] allow — move it, remove it, '
-                "or add an allow rule"
-            ),
-        )
-        for path in disallowed
-    ]
+    return boundary.path_policy_findings(policy, candidates, deleted=deleted)
+
+
+def _commit_email_findings(repo: Path, commit: str, config: Config) -> list[Finding]:
+    identity = git.commit_identity(repo, commit)
+    return privacy.scan_commit_identities(
+        commit,
+        identity.author_email,
+        identity.committer_email,
+        config.privacy,
+    )
 
 
 def scan_snapshot(files: Mapping[str, bytes], config: Config) -> list[Finding]:
@@ -225,7 +223,10 @@ def check_pre_commit(repo: Path) -> HookReport:
             level_source=source,
         )
 
-    findings = policy.apply_level(_scan_staged_changes(repo, config), level)
+    path_findings = boundary.internal_artifact_findings(
+        git.staged_paths(repo), allow_patterns=config.paths.allow
+    )
+    findings = policy.apply_level(path_findings + _scan_staged_changes(repo, config), level)
     if config.ai.enabled and not any(finding.blocking for finding in findings):
         files = git.index_files(repo)
         if files:
@@ -269,6 +270,17 @@ def _check_pre_push_non_strict(
         )
 
     for commit in commits:
+        changes = git.changed_paths(repo, commit)
+        deleted = [change.path for change in changes if change.status == "D"]
+        findings.extend(
+            boundary.internal_artifact_findings(
+                [change.path for change in changes],
+                allow_patterns=config.paths.allow,
+                deleted=deleted,
+                commit=commit,
+            )
+        )
+        findings.extend(_commit_email_findings(repo, commit, config))
         for added in git.added_lines(repo, commit):
             for finding in scan_added_line(added, config, identifiers):
                 findings.append(replace(finding, commit=commit))
@@ -338,6 +350,7 @@ def check_pre_push(repo: Path, stdin_text: str) -> HookReport:
 
     policy_paths = paths.PathPolicy.from_patterns(config.paths.allow)
     for commit in commits:
+        findings.extend(_commit_email_findings(repo, commit, config))
         changes = git.changed_paths(repo, commit)
         deleted = [change.path for change in changes if change.status == "D"]
         for finding in _path_findings(

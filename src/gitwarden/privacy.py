@@ -10,6 +10,9 @@ from gitwarden.config import PrivacyConfig
 from gitwarden.findings import SEVERITY_ERROR, Finding, mask_value
 
 EMAIL_PATTERN = re.compile(r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?![\w.-])")
+_GITHUB_NOREPLY_PATTERN = re.compile(r"^[^@\s]+@users\.noreply\.github\.com$", re.IGNORECASE)
+_PLACEHOLDER_EMAIL_DOMAINS = frozenset({"example.com", "example.org", "example.net"})
+_PLACEHOLDER_EMAIL_SUFFIXES: tuple[str, ...] = (".invalid", ".test", ".example")
 
 _LOCAL_PATH_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?i)\b[A-Za-z]:[\\/]+Users[\\/]+([^\\/\s\"'<>|]+)"),
@@ -163,6 +166,80 @@ def scan_local_paths(
                         ),
                     )
                 )
+    return findings
+
+
+def is_allowed_commit_email(email: str, *, allowlist: Iterable[str] = ()) -> bool:
+    """Return whether a commit author/committer email is privacy-preserving.
+
+    GitHub noreply addresses, RFC 2606 placeholder domains, and configured
+    ``privacy.emails_allowlist`` entries are allowed.
+
+    Args:
+        email: Raw author or committer email from Git metadata.
+        allowlist: Configured email allowlist entries.
+
+    Returns:
+        ``True`` when the address is safe to keep in public history.
+    """
+    normalized = email.strip().casefold()
+    if not normalized:
+        return True
+    if normalized in {entry.strip().casefold() for entry in allowlist}:
+        return True
+    if _GITHUB_NOREPLY_PATTERN.fullmatch(normalized):
+        return True
+    _, separator, domain = normalized.rpartition("@")
+    if not separator:
+        return True
+    if domain in _PLACEHOLDER_EMAIL_DOMAINS:
+        return True
+    return any(domain.endswith(suffix) for suffix in _PLACEHOLDER_EMAIL_SUFFIXES)
+
+
+def scan_commit_identities(
+    commit: str,
+    author_email: str,
+    committer_email: str,
+    config: PrivacyConfig,
+    *,
+    allowlist: Iterable[str] = (),
+) -> list[Finding]:
+    """Check commit author/committer emails for personal address exposure.
+
+    Args:
+        commit: Commit SHA attached to findings.
+        author_email: Git author email.
+        committer_email: Git committer email.
+        config: Privacy configuration section.
+        allowlist: Optional extra allowlist entries (defaults to ``config.emails_allowlist``).
+
+    Returns:
+        Findings with rule ``privacy.commit-email``; the email value is masked.
+    """
+    if not config.block_commit_emails:
+        return []
+    allowed = tuple(allowlist) if allowlist else config.emails_allowlist
+    pairs: list[tuple[str, str]] = [("author", author_email)]
+    if committer_email.strip().casefold() != author_email.strip().casefold():
+        pairs.append(("committer", committer_email))
+    findings: list[Finding] = []
+    for role, email in pairs:
+        if is_allowed_commit_email(email, allowlist=allowed):
+            continue
+        masked = mask_value(email)
+        findings.append(
+            Finding(
+                rule="privacy.commit-email",
+                severity=SEVERITY_ERROR,
+                commit=commit,
+                message=(
+                    f'{role} email "{masked}" looks personal — use a GitHub noreply address, '
+                    "add it to privacy.emails_allowlist if intentional, or disable "
+                    "privacy.block_commit_emails"
+                ),
+            )
+        )
     return findings
 
 

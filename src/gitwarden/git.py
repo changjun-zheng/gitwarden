@@ -52,6 +52,14 @@ class AddedLine:
     text: str
 
 
+@dataclass(frozen=True)
+class CommitIdentity:
+    """Author and committer email metadata for one commit."""
+
+    author_email: str
+    committer_email: str
+
+
 def _decode(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
 
@@ -365,6 +373,42 @@ def added_lines(repo: Path, commit: str) -> list[AddedLine]:
     if completed.returncode != 0:
         raise _failure(completed, args)
     return _parse_added_lines(_decode(completed.stdout))
+
+
+def staged_paths(repo: Path) -> list[str]:
+    """Return added or modified paths staged in the index (deletions excluded)."""
+    args = [
+        "diff",
+        "--cached",
+        "--name-only",
+        "--diff-filter=ACMR",
+        "-z",
+        "--no-renames",
+    ]
+    completed = _run_git_bytes(repo, args)
+    if completed.returncode != 0:
+        raise _failure(completed, args)
+    return [path for path in _decode(completed.stdout).split("\0") if path]
+
+
+def commit_identity(repo: Path, commit: str) -> CommitIdentity:
+    """Return author and committer emails for a commit.
+
+    Args:
+        repo: Repository root.
+        commit: Commit SHA or revision.
+
+    Returns:
+        The parsed commit identity metadata.
+
+    Raises:
+        GitError: If Git fails or the output is malformed.
+    """
+    output = run_git(repo, ["show", "-s", "--format=%ae%x1f%ce", commit])
+    parts = output.rstrip("\r\n").split("\x1f")
+    if len(parts) != 2:
+        raise GitError(f"unexpected git show output for commit identity: {commit}")
+    return CommitIdentity(author_email=parts[0], committer_email=parts[1])
 
 
 def staged_added_lines(repo: Path) -> list[AddedLine]:

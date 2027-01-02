@@ -1,4 +1,4 @@
-# GitWarden 需求文档（MVP · P0 本地硬门禁 + M2/M3/M4 策略等级与仓库发现）
+# GitWarden 需求文档（MVP · P0 本地硬门禁 + M2/M3/M4/M5）
 
 > 项目名：**GitWarden**（命令名 / PyPI 包名 / npm 包名均为 `gitwarden`）
 > 中文定位语：**公开仓库的守门人**（公开仓库警戒线）
@@ -81,6 +81,13 @@ MVP 明确**不包含**（见第 7 节）：CI workflow 生成、GitHub 分支�
 - 新增 `gitwarden level [LEVEL] --reason TEXT` 查看或设置当前仓库的本机等级覆盖，并将每次变更（时间、仓库、旧/新等级、原因）写入 `~/.config/gitwarden/levels.log`；
 - 不自动修改任何仓库文件或仓库级 `core.hooksPath`；AI 审查默认仍关闭，不因设置用户级默认策略而自动启用。
 
+**M5 新手公开边界守卫（2027-01-02 新增，补强 M1/M4）**：
+
+- `standard` 及以上等级始终阻断内置内部产物路径（`AGENTS.md`、`CLAUDE.md`、`openspec/`、`.cursor/`、`.idea/`、`*.iml`），显式 `[paths] allow` 可放行；`advisory` 只提示，`off` 跳过；
+- 历史审计与 pre-push 增加提交作者/提交者邮箱检查：GitHub noreply、RFC 2606 占位域名与 `privacy.emails_allowlist` 之外的邮箱产生 `privacy.commit-email` 阻断项，输出脱敏；
+- `audit` 的文本与 JSON 输出新增 `next_steps`，按 findings 给出适合新手的下一步修复建议（区分当前文件与历史残留、密钥先轮换、历史重写指引）；
+- 不自动改写历史或执行删除，历史清理仍由用户确认后执行。
+
 ---
 
 ## 2. 术语
@@ -159,10 +166,10 @@ MVP 明确**不包含**（见第 7 节）：CI workflow 生成、GitHub 分支�
   - 词表文件、配置合法性等；
   - 本地绕过日志中的留痕记录；
   - 当 `[ai] enabled = true` 且静态内容扫描无阻断项时，执行 AI 公开边界审查并纳入报告（AI 审查范围见 4.13）。
-- `--history`：扫描**全部历史 commit** 的变更路径与新增行，发现历史中残留的内部文件、个人标识符、邮箱、本机路径、密钥等；发现后提示需要清理（MVP 只报告，不做自动清理）。历史审计不对每个 commit 调用 AI，避免大量请求与费用。
-- `--json`：输出稳定结构的机器可读 JSON（包含 findings、严重级别、位置、规则、摘要统计与退出码语义），便于 CI / Agent 消费。
+- `--history`：扫描**全部历史 commit** 的变更路径、提交作者/提交者邮箱与新增行，发现历史中残留的内部文件、个人标识符、邮箱、本机路径、密钥等；发现后提示需要清理（MVP 只报告，不做自动清理）。历史审计不对每个 commit 调用 AI，避免大量请求与费用。
+- `--json`：输出稳定结构的机器可读 JSON（包含 findings、严重级别、位置、规则、摘要统计、`next_steps` 与退出码语义），便于 CI / Agent 消费。
 
-**输出要求**：每条违规需给出文件路径（历史扫描含 commit）、位置/行号、命中规则与修复建议；命中到的敏感值必须**脱敏展示**（仅保留前后缀），不得打印完整密钥或完整标识符。
+**输出要求**：每条违规需给出文件路径（历史扫描含 commit）、位置/行号、命中规则与修复建议；命中到的敏感值必须**脱敏展示**（仅保留前后缀），不得打印完整密钥或完整标识符。审计报告末尾给出 `Next steps:`，根据 findings 汇总下一步操作：当前文件问题、历史残留需重写历史、密钥需先轮换、提交邮箱需改 noreply 并重写历史等。
 
 ### 4.4 `gitwarden status`
 
@@ -342,7 +349,7 @@ MVP 明确**不包含**（见第 7 节）：CI workflow 生成、GitHub 分支�
 | 等级 | 行为 |
 |---|---|
 | `strict` | 默认值，保持 M1–M3 完整门禁：路径白名单、隐私、密钥（含 gitleaks 按配置）、`[checks] pre_push` 命令、AI 审查均按配置阻断；`pre-commit` / `pre-push` 扫描完整快照与最终树。 |
-| `standard` | 仅 `secrets.*` 与基础设施错误（`git.*`）保持阻断；隐私、路径、AI 及其它错误降级为 warning 并加 `[standard] ` 前缀；钩子中的路径白名单、gitleaks、pre-push 命令跳过，`pre-commit` / `pre-push` 仅扫描变更新增行；AI 仅在仓库显式启用时运行，其结果同样降级。 |
+| `standard` | 阻断 `secrets.*`、`git.*`、内置内部产物路径（`path.internal-artifact`）与提交邮箱（`privacy.commit-email`）；隐私、其它路径、AI 及其它错误降级为 warning 并加 `[standard] ` 前缀；完整路径白名单、gitleaks、pre-push 命令跳过，`pre-commit` / `pre-push` 扫描变更新增行并检查内置内部产物路径与提交邮箱；AI 仅在仓库显式启用时运行，其结果同样降级。 |
 | `advisory` | 所有扫描 error 降级为 warning 并加 `[advisory] ` 前缀，永不阻断；钩子仅扫描变更新增行，跳过路径白名单、gitleaks 与 pre-push 命令；AI 若启用则仅提示。 |
 | `off` | 完全跳过 GitWarden 检查（不运行静态扫描、AI 或 pre-push 命令），仍链式执行仓库原有钩子；本机 `off` 覆盖对配置损坏的仓库同样生效。 |
 
@@ -439,6 +446,7 @@ block_identifiers = true
 identifiers_file = "~/.config/gitwarden/identifiers.txt"
 block_emails = true
 block_local_paths = true
+block_commit_emails = true
 allow_placeholder_users = ["me", "user", "username", "yourname"]
 # 可选配置级例外（默认空）：命中值精确匹配即放行
 identifiers_allowlist = []
@@ -523,13 +531,14 @@ fail_closed = true
 25. 在已配置仓库中执行 `gitwarden level off --reason "..."` 后，本机覆盖生效且不改动仓库文件：`pre-commit` / `pre-push` 不再执行 GitWarden 检查，`status` 显示 `Policy: off (local override)` 与变更原因，`audit --local` 返回 `policy.disabled`；等级变更记录写入 `levels.log`，缺少 `--reason` 时返回用法错误。
 26. `gitwarden discover [PATH] --json` 能发现嵌套 Git 仓库，跳过 `node_modules` / `.venv` 等目录，遵守 `--max-depth`，不跟随符号链接；报告每个仓库的等级、来源、配置合法性与钩子状态，并将本地 `core.hooksPath` 覆盖（如 `scripts/git-hooks`）标记为未受保护；`--json` 输出合法且稳定的结构。
 27. 用户策略或覆盖文件非法（如 `policy.toml` 中 `level = "bogus"`、未知键、非法 TOML）时，未配置仓库的 `pre-commit` / `git commit` fail closed 并返回阻断错误；`audit` 产生 `policy.invalid` 或 `config.invalid` 阻断项；`strict` 在用户默认策略或没有 `.gitwarden.toml` 的本机覆盖中不生效并报可操作错误。
+28. 用户级 `standard` 策略下，未配置仓库提交 `AGENTS.md` 被 `path.internal-artifact` 阻断，`advisory` 下只提示不阻断，显式 `[paths] allow` 可放行；历史提交使用非 noreply/占位邮箱时 `audit --history` 与 `pre-push` 产生脱敏的 `privacy.commit-email` 阻断项；`audit --json` 包含 `next_steps`，文本报告输出 `Next steps:` 且历史残留与密钥泄露的修复指引正确。
 
 ---
 
 ## 7. 非目标与边界（MVP）
 
 - 不做 CI workflow 生成、GitHub Branch Protection / Rulesets 配置、secret scanning / push protection 开启与远端验证（P1）。
-- 不做 `gitwarden fix` 与 `git-filter-repo` 历史清理（P2，MVP 的 `audit --history` 只报告不修复）。
+- 不做 `gitwarden fix` 与 `git-filter-repo` 历史清理（P2，MVP 的 `audit --history` 只报告不修复，并通过 `next_steps` 给出人工清理指引）。
 - 不做 GitHub App、组织级策略或 SaaS 服务。
 - 不替代代码层面的安全审计（SAST、依赖漏洞扫描）。
 - 不负责密钥轮换/吊销（只提示已泄露密钥需要立即轮换）。
@@ -604,6 +613,15 @@ fail_closed = true
 - 测试覆盖等级降级语义、优先级、离线发现、留痕、损坏配置 fail closed 与验收用例 24–27；
 - 文档更新（requirements、ADR 0003、双语 README、CHANGELOG）。
 
+### M5：新手公开边界守卫补强（2027-01-02 新增）
+
+- `boundary.py` 统一内置内部产物路径判定；`standard` 及以上阻断未显式放行的内置内部产物路径，`advisory` 仅提示；
+- `privacy.block_commit_emails`（默认 `true`）与 `privacy.commit-email` 规则：扫描历史与 pre-push 的提交作者/提交者邮箱，允许 GitHub noreply、RFC 2606 占位域名与 `emails_allowlist`，脱敏报告；
+- `audit` 输出 `next_steps`（文本与 JSON），按当前文件问题、历史残留、密钥轮换、提交邮箱等生成新手可执行的修复建议；
+- `init` 生成的配置包含 `block_commit_emails = true`；
+- 测试覆盖 standard/advisory/显式放行、历史与 pre-push 邮箱检测、`next_steps` 与验收用例 28；
+- 文档更新（requirements、ADR 0004、双语 README、CHANGELOG）。
+
 ### 后续阶段（非 MVP）
 
 - **P1**：生成 GitHub Actions workflow、配置分支保护/rulesets 与 required checks、开启 secret scanning + push protection、`audit --remote` 远端验证。
@@ -650,3 +668,6 @@ fail_closed = true
 | M4 本机覆盖与留痕 | `gitwarden level <level> --reason TEXT` 写 `overrides.toml` 并向 `levels.log` 追加 JSON 记录；不修改仓库文件；要求非空理由（≤500 字符、无控制字符）；`strict` 覆盖要求已有 `.gitwarden.toml` |
 | M4 仓库发现 | `gitwarden discover [PATH] [--max-depth N] [--json]` 只读扫描，跳过重型目录与符号链接；报告等级/来源/配置/钩子状态，检测本地 `core.hooksPath` 覆盖但不自动修改 |
 | M4 失败与边界 | 用户策略/覆盖损坏 fail closed；本地钩子非防篡改机制，`--no-verify` 仍可绕过但降级操作有本地日志 |
+| M5 内置路径守卫 | `standard` 及以上阻断未显式放行的内置内部产物路径（`AGENTS.md`、`CLAUDE.md`、`openspec/`、`.cursor/`、`.idea/`、`*.iml`）；完整 `[paths] allow` 仍由 `strict` 执行；`advisory` 只提示 |
+| M5 提交邮箱检查 | 新增 `privacy.block_commit_emails = true`；扫描历史与 pre-push 作者/提交者邮箱，允许 GitHub noreply、RFC 2606 占位域名与 `emails_allowlist`；规则 `privacy.commit-email` 在 `standard` 保持阻断，输出脱敏 |
+| M5 修复指引 | `audit` 文本与 JSON 增加 `next_steps`；只给出手动修复建议，不自动改历史、不删仓库 |

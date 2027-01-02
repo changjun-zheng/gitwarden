@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `gitwarden discover [PATH] [--max-depth N] [--json]` read-only repository scanner that skips heavy/cache directories and symlinks, reports level/source/config/hook coverage, and flags repository-local `core.hooksPath` overrides without modifying them.
 - `status`, `audit`, and `doctor` integration for policy levels; invalid user policy/override files fail closed; `init` writes `[guard] level = "strict"`.
 - Requirements §4.15–4.18, ADR `docs/adr/0003-policy-levels-and-discovery.md`, bilingual README policy/discovery sections, and acceptance tests 24–27.
+- Built-in internal-artifact path guard (`path.internal-artifact`) now blocks `AGENTS.md`, `CLAUDE.md`, `openspec/`, `.cursor/`, `.idea/`, and `*.iml` at `standard` and `strict` unless explicitly allowed in `[paths] allow`; `advisory` only warns.
+- Commit author/committer email check (`privacy.block_commit_emails`, default `true`) scans history and `pre-push`; personal emails produce masked `privacy.commit-email` findings (blocking at `standard`), while GitHub noreply, placeholder domains, and `privacy.emails_allowlist` are allowed.
+- `gitwarden audit` now emits actionable `next_steps` in JSON and a `Next steps:` block in text, distinguishing current-tree issues from history residue and reminding users to rotate secrets and rewrite history before publishing.
+- Requirements §4.3 / §4.8 / §4.15 / §5 / §6, ADR `docs/adr/0004-standard-artifact-guard-and-commit-privacy.md`, bilingual README updates, and acceptance test 28.
 
 ## [0.2.0] - 2027-01-02
 

@@ -6,7 +6,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from gitwarden import git, hooks, locations
+from gitwarden import boundary, git, hooks, locations
+from gitwarden.boundary import is_builtin_excluded
 from gitwarden.config import (
     CONFIG_FILENAME,
     DEFAULT_AI_API_KEY_ENV,
@@ -17,9 +18,9 @@ from gitwarden.config import (
 )
 from gitwarden.paths import normalize_path
 
-EXCLUDED_DIR_NAMES = frozenset({"openspec", ".cursor", ".idea"})
-EXCLUDED_FILENAMES = frozenset({"AGENTS.md", "CLAUDE.md"})
-EXCLUDED_SUFFIXES: tuple[str, ...] = (".iml",)
+EXCLUDED_DIR_NAMES = boundary.EXCLUDED_DIR_NAMES
+EXCLUDED_FILENAMES = boundary.EXCLUDED_FILENAMES
+EXCLUDED_SUFFIXES = boundary.EXCLUDED_SUFFIXES
 
 IDENTIFIERS_TEMPLATE = """# GitWarden personal identifiers
 # One entry per line. Blank lines and lines starting with # are ignored.
@@ -44,20 +45,6 @@ class InitResult:
     identifiers_created: bool
     hook_result: hooks.HookInstallResult
     messages: tuple[str, ...] = ()
-
-
-def is_builtin_excluded(path: str) -> bool:
-    """Return whether a path matches the built-in internal-artifact exclusions."""
-    normalized = normalize_path(path)
-    if not normalized:
-        return False
-    parts = normalized.split("/")
-    if any(part in EXCLUDED_DIR_NAMES for part in parts[:-1]):
-        return True
-    filename = parts[-1]
-    if filename in EXCLUDED_FILENAMES:
-        return True
-    return any(filename.endswith(suffix) for suffix in EXCLUDED_SUFFIXES)
 
 
 def generate_allow_candidates(tracked: Sequence[str]) -> tuple[list[str], list[str]]:
@@ -122,6 +109,7 @@ def render_config(project_name: str, allow: Sequence[str]) -> str:
             f"identifiers_file = {_toml_quote(DEFAULT_IDENTIFIERS_FILE)}",
             "block_emails = true",
             "block_local_paths = true",
+            "block_commit_emails = true",
             'allow_placeholder_users = ["me", "user", "username", "yourname"]',
             "identifiers_allowlist = []",
             "emails_allowlist = []",
