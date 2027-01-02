@@ -5,10 +5,13 @@ from __future__ import annotations
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from gitwarden import ai, bypass, hooks, locations, policy, privacy
 from gitwarden.config import CONFIG_FILENAME, Config, ConfigError, load_config
 from gitwarden.locations import expand
+
+STATUS_SCHEMA_VERSION = 1
 
 
 @dataclass(frozen=True)
@@ -27,6 +30,40 @@ class StatusReport:
     latest_bypass: dict[str, object] | None
     policy_summary: str
     level_changes_summary: str
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a stable JSON-serializable status report."""
+        install = self.install
+        return {
+            "schema_version": STATUS_SCHEMA_VERSION,
+            "command": "status",
+            "repo": str(self.repo),
+            "config": {
+                "present": self.config_present,
+                "valid": self.config_valid,
+                "error": self.config_error,
+            },
+            "policy": {"summary": self.policy_summary},
+            "level_changes": self.level_changes_summary,
+            "hooks": {
+                "mode": install.mode,
+                "hooks_dir": str(install.hooks_dir) if install.hooks_dir is not None else None,
+                "present": list(install.present_hooks),
+                "missing": list(install.missing_hooks),
+                "launcher": {
+                    "valid": install.launcher_problem is None,
+                    "python": install.launcher_python,
+                    "problem": install.launcher_problem,
+                },
+            },
+            "identifiers": self.identifiers_summary,
+            "gitleaks": self.gitleaks_summary,
+            "ai_review": self.ai_summary,
+            "bypass": {
+                "count": self.bypass_count,
+                "latest": dict(self.latest_bypass) if self.latest_bypass is not None else None,
+            },
+        }
 
 
 def _identifiers_summary(config: Config | None) -> str:

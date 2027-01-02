@@ -21,8 +21,8 @@ GitWarden turns repository hygiene rules into hard, verifiable gates: path allow
 - **`gitwarden init`** — generate `.gitwarden.toml` from tracked files after excluding built-in internal artifacts (`openspec/`, `AGENTS.md`, `CLAUDE.md`, `.cursor/`, `.idea/`, `*.iml`), create the identifiers template, write a launcher, and install hooks globally (default) or with `--local`. Existing hooks are chained and receive pre-push stdin correctly.
 - **`gitwarden audit`** — audit tracked paths, file content, hook installation, and bypass records (`--local`), scan every commit's changed paths, author/committer emails, and added lines (`--history`), and emit stable machine-readable output (`--json`, including `next_steps` remediation guidance). Text output ends with a `Next steps:` block. With `[ai] enabled = true`, `--local` also runs AI review after static checks pass.
 - **`gitwarden guide`** — use the configured `[ai]` provider to explain the project, compare its expected public layout with similar well-known open-source projects from model knowledge, and suggest which files should be public, reviewed, or kept local. Static privacy/secret preflight must pass first; path allowlist findings do not block guide. Supports `--json`.
-- **`gitwarden status`** — show configuration validity, effective policy level and source, recent level changes, hook installation mode, launcher state, identifiers file, gitleaks availability, AI review readiness (without revealing key values), and recent bypass records.
-- **`gitwarden doctor`** — check Python, Git, POSIX shell (Git Bash on Windows), config, policy resolution, identifiers file, launcher interpreter, installed hook files, optional gitleaks, and local AI review readiness (no network request).
+- **`gitwarden status`** — show configuration validity, effective policy level and source, recent level changes, hook installation mode, launcher state, identifiers file, gitleaks availability, AI review readiness (without revealing key values), and recent bypass records. Supports `--json`.
+- **`gitwarden doctor`** — check Python, Git, POSIX shell (Git Bash on Windows), config, policy resolution, identifiers file, launcher interpreter, installed hook files, optional gitleaks, and local AI review readiness (no network request). Supports `--json`.
 - **`gitwarden discover`** — scan a directory tree (the user home directory by default) for Git repositories without modifying anything, reporting effective policy level/source, config validity, hook coverage, and repository-local `core.hooksPath` overrides. Supports `--max-depth` and `--json`.
 - **`gitwarden level`** — show the effective policy level and source, or set a local per-repository override (`strict` / `standard` / `advisory` / `off`) with a required `--reason` recorded in `~/.config/gitwarden/levels.log`.
 - **`gitwarden uninstall`** — remove GitWarden hooks and launcher, restore the previous `core.hooksPath`, and keep your config and identifiers file untouched.
@@ -49,8 +49,8 @@ Hook commands:
 gitwarden init [--local] [--yes]
 gitwarden audit [--local] [--history] [--json]
 gitwarden guide [--json]
-gitwarden status
-gitwarden doctor
+gitwarden status [--json]
+gitwarden doctor [--json]
 gitwarden discover [PATH] [--max-depth N] [--json]
 gitwarden level [strict|standard|advisory|off] [--reason TEXT]
 gitwarden uninstall
